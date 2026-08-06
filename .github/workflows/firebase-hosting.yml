@@ -1,0 +1,32 @@
+name: Deploy to Firebase Hosting
+
+# Deploys the rivals-tracker/ app to Firebase Hosting.
+# Requires two repo settings (see rivals-tracker/DEPLOY-FIREBASE.md):
+#   - Secret   FIREBASE_SERVICE_ACCOUNT  (the deploy key JSON)
+#   - Variable FIREBASE_PROJECT_ID       (your Firebase project id)
+
+on:
+  push:
+    branches:
+      - main
+      - claude/marvel-rivals-cooldown-tracker-tt801q
+    paths:
+      - 'rivals-tracker/**'
+      - 'firebase.json'
+      - '.github/workflows/firebase-hosting.yml'
+  workflow_dispatch: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Deploy to Firebase Hosting (live)
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          projectId: ${{ vars.FIREBASE_PROJECT_ID }}
+          channelId: live
