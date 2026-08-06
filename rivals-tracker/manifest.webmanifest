@@ -1,0 +1,14 @@
+{
+  "name": "Rivals Cooldown Caller",
+  "short_name": "Rivals CD",
+  "description": "Watches your TV through the camera and speaks when your Marvel Rivals abilities come off cooldown.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

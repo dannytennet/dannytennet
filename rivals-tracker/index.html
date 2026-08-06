@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0b0e14" />
+  <title>Rivals Cooldown Caller</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+
+  <!-- ============ SETUP SCREEN ============ -->
+  <main id="setup">
+    <div class="brand">
+      <div class="logo">🎯</div>
+      <div>
+        <h1>Rivals Cooldown Caller</h1>
+        <div class="subtitle">Point your phone at the TV. Hear your abilities come back.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>1 · Pick your hero</h2>
+      <div class="hero-grid" id="heroGrid"><!-- filled by JS --></div>
+    </div>
+
+    <div class="card">
+      <h2>2 · How it works</h2>
+      <ul class="steps">
+        <li>Prop your phone on a stand facing the TV so it can see your ability icons (bottom-right of the game screen).</li>
+        <li>Tap <b>Start</b>, allow camera access, then <b>Calibrate</b> — drag a box onto each ability icon.</li>
+        <li>Play. When the app sees an ability come off cooldown, it speaks the name (e.g. “Domain ready”).</li>
+      </ul>
+      <p style="font-size:12px;margin-top:8px">Detection uses the icon brightening/dimming — no keyboard or console access needed. Cooldown times are editable if a patch changes them.</p>
+    </div>
+
+    <button class="btn primary wide" id="startBtn">Start &nbsp;▶</button>
+    <p style="font-size:12px;text-align:center;margin-top:12px">Best in Safari on iPhone. Add to Home Screen for full-screen + screen-stays-awake.</p>
+  </main>
+
+  <!-- ============ LIVE SCREEN ============ -->
+  <section id="live">
+    <div class="topbar">
+      <div class="hero-pill" id="heroPill">
+        <span class="dot" id="heroDot"></span>
+        <span id="heroName">Hero</span>
+      </div>
+      <div class="spacer"></div>
+      <button class="iconbtn" id="muteBtn" title="Mute voice">🔊</button>
+      <button class="iconbtn" id="settingsBtn" title="Settings">⚙️</button>
+      <button class="iconbtn" id="closeBtn" title="Back">✕</button>
+    </div>
+
+    <div class="stage">
+      <video id="video" playsinline autoplay muted></video>
+      <div id="roiLayer"></div>
+    </div>
+
+    <div class="bottombar">
+      <button class="btn small" id="calibrateBtn">🎚️ Calibrate</button>
+      <button class="btn small" id="baselineBtn">📸 Set “ready” baseline</button>
+      <div class="spacer" style="flex:1"></div>
+      <button class="btn small ghost" id="testVoiceBtn">🗣️ Test voice</button>
+      <div class="hint" id="liveHint">Calibrate first: drag each box onto its ability icon on the TV.</div>
+    </div>
+  </section>
+
+  <!-- ============ SETTINGS SHEET ============ -->
+  <div class="sheet-backdrop" id="settingsSheet">
+    <div class="sheet">
+      <div class="close-row">
+        <h2>Settings <span id="settingsHeroName" style="font-weight:400;color:var(--muted);font-size:14px"></span></h2>
+        <button class="btn small" data-close-sheet>Done</button>
+      </div>
+
+      <h3 style="font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Abilities &amp; cooldowns</h3>
+      <div id="abilityList"><!-- filled by JS --></div>
+      <p style="font-size:12px;margin-top:6px">Cooldowns are in seconds. Edit the label to match your keybind. “Charge/ready” abilities have no fixed timer — they’re called out when the app sees them light up.</p>
+
+      <h3 style="font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-top:16px">Voice &amp; detection</h3>
+      <div class="setting-row">
+        <div><label>Voice callouts</label><div class="sr-sub">Speak ability names aloud</div></div>
+        <label class="switch"><input type="checkbox" id="voiceToggle" checked><span class="slider"></span></label>
+      </div>
+      <div class="setting-row">
+        <div><label>Voice speed</label><div class="sr-sub">How fast callouts are spoken</div></div>
+        <input type="range" id="rateRange" min="0.7" max="1.6" step="0.1" value="1.1">
+      </div>
+      <div class="setting-row">
+        <div><label>Detection sensitivity</label><div class="sr-sub">Higher = reacts to smaller icon changes (more false alarms)</div></div>
+        <input type="range" id="sensRange" min="0.08" max="0.4" step="0.02" value="0.18">
+      </div>
+      <div class="setting-row">
+        <div><label>Announce “on cooldown” too</label><div class="sr-sub">Also beep when an ability is used</div></div>
+        <label class="switch"><input type="checkbox" id="announceUseToggle"><span class="slider"></span></label>
+      </div>
+      <div class="setting-row">
+        <div><label>Keep screen awake</label><div class="sr-sub">Stops the phone sleeping mid-match</div></div>
+        <label class="switch"><input type="checkbox" id="wakeToggle" checked><span class="slider"></span></label>
+      </div>
+      <button class="btn small ghost wide" id="resetCdBtn" style="margin-top:12px">↺ Reset cooldowns to defaults</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <!-- Scripts -->
+  <script src="js/heroes.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
