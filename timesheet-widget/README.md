@@ -1,0 +1,161 @@
+# Timesheet Widget
+
+A small desktop widget for logging work and pushing it into Outlook.
+
+* **Time a task** - pick a task from the dropdown, hit **Start**, hit **Stop** when you're done.
+* **Or type it in** - **+ Add entry manually** for work you did away from the keyboard.
+* **Send it to Outlook** - every entry has a **Send to Outlook** button that opens a dialog
+  where you choose exactly which calendar the appointment goes to, and tweak the subject,
+  times, categories, reminder and free/busy status before it is created.
+
+![The widget](docs/widget.png)
+
+Nothing is sent anywhere automatically: exporting is always a deliberate click after the
+entry has been logged or the timer stopped.
+
+## Running it
+
+You need Python 3.9 or newer. Tkinter ships with the python.org installers on Windows and
+macOS; on Debian/Ubuntu run `sudo apt install python3-tk`.
+
+```
+# Windows
+run.bat
+
+# macOS / Linux
+./run.sh
+
+# or, from anywhere
+python -m timesheet_widget
+```
+
+Your tasks, entries and settings live in a single JSON file:
+
+| Platform | Location |
+| --- | --- |
+| Windows | `%APPDATA%\TimesheetWidget\timesheet.json` |
+| macOS | `~/Library/Application Support/TimesheetWidget/timesheet.json` |
+| Linux | `~/.local/share/TimesheetWidget/timesheet.json` |
+
+Set `TIMESHEET_WIDGET_HOME` to keep the data somewhere else (a synced folder, for example).
+
+## Getting work into Outlook
+
+The widget has three ways to reach Outlook. **Settings → Outlook connection** picks one, or
+leave it on *Choose automatically* and it uses the best one available on your machine.
+
+### 1. Outlook desktop (Windows) - recommended if you have Outlook installed
+
+Talks to the running Outlook client directly, so the calendar dropdown lists **every**
+calendar in every mailbox you have open, including shared and secondary calendars. The
+appointment is written straight into the one you pick - no files, no sign-in.
+
+```
+pip install pywin32
+```
+
+### 2. Microsoft 365 / Outlook on the web - works on any platform
+
+Signs in with your Microsoft account and lists the calendars on the account. One-off setup:
+
+1. Go to <https://entra.microsoft.com> → **App registrations** → **New registration**.
+2. Name it anything (e.g. *Timesheet Widget*), choose **Accounts in any organizational
+   directory and personal Microsoft accounts**, and register it.
+3. Open **Authentication** → **Add a platform** → **Mobile and desktop applications**, and
+   turn on **Allow public client flows**.
+4. Copy the **Application (client) ID** into **Settings → Application (client) id** in the
+   widget. Leave *Tenant* as `common` unless your IT team tells you otherwise.
+
+The first export opens a Microsoft sign-in page with a short code. The widget stores only a
+refresh token, in your data directory, readable by your user account alone. **Settings →
+Sign out of Microsoft 365** removes it.
+
+Some workplaces require an administrator to approve new app registrations - if step 1 is
+blocked for you, use option 1 or 3 instead.
+
+### 3. Calendar file (.ics) - always available, no setup
+
+Writes a standard `.ics` file and hands it to Outlook, which opens it as an appointment.
+Choose the calendar there: **Save & Close** puts it in your default calendar, or use
+**File → Move → Other Folder** first to file it elsewhere. This is the fallback when Outlook
+desktop and Microsoft 365 are not set up, and it works with Apple Calendar and Google
+Calendar too.
+
+![Choosing the calendar](docs/export-dialog.png)
+
+## Day-to-day use
+
+**Timing work.** Choose a task (or type a new name - it is remembered), add an optional note
+for the calendar subject, and press **Start**. The elapsed time keeps counting if you close
+the widget, and is picked back up when you reopen it. **Stop** logs the entry; **Discard**
+throws it away.
+
+**Manual entries.** Give a date and a start and end time, or a start time and a duration
+(`90`, `1:30`, `1h30` and `45m` all work). Times accept `9`, `09:05`, `0905` and `2:15pm`.
+An end time earlier than the start is treated as work that ran past midnight.
+
+**Rounding.** Entries snap to the step set in Settings (15 minutes by default): the start
+moves to the nearest step and the duration is rounded up to a whole number of steps, so 32
+minutes of work is logged as 45. Set it to *Exact minutes* to keep the real times.
+
+**Editing.** Double-click any entry to change it. You can also adjust the subject and times
+in the export dialog itself - the changes are saved back onto the entry.
+
+**Which calendar.** The dialog remembers the last calendar you used for that task and
+preselects it, so repeat work is two clicks. Sent entries are greyed out in the list and
+marked *Sent*.
+
+**CSV.** **Export CSV** writes every entry (date, start, end, hours, task, notes, calendar)
+for pasting into a timesheet or expenses claim.
+
+Shortcuts: `Ctrl+N` adds a manual entry, `Ctrl+Enter` starts or stops the timer.
+
+## Making it feel like an app
+
+**Windows** - right-click `run.bat` → **Send to** → **Desktop (create shortcut)**. To start
+it with Windows, press `Win+R`, run `shell:startup`, and drop the shortcut in there. `run.bat`
+uses `pythonw` when it is available, so no console window appears.
+
+**macOS** - **System Settings → General → Login Items** → add `run.sh`.
+
+For a single-file executable with no visible Python:
+
+```
+pip install pyinstaller
+pyinstaller --noconsole --onefile --name "Timesheet Widget" -p . timesheet_widget/app.py
+```
+
+## Tests
+
+```
+python -m unittest discover -s tests -t .
+```
+
+57 tests cover time parsing and rounding, storage, the `.ics` output, the Graph and
+backend-selection logic, the Outlook COM backend against a stand-in Outlook, and the widget
+itself (timer, manual entry, export). The UI tests skip themselves automatically when there
+is no display.
+
+## How it fits together
+
+```
+timesheet_widget/
+  app.py            entry point
+  models.py         Task and TimeEntry
+  storage.py        JSON store: tasks, entries, settings, running timer
+  util.py           time parsing, rounding, formatting, data locations
+  exporters/
+    base.py         Calendar / ExportOptions / Exporter interface
+    outlook_com.py  Outlook desktop over COM (Windows)
+    graph.py        Microsoft Graph, device-code sign-in
+    ics_file.py     .ics writer
+  ui/
+    main_window.py  the widget
+    dialogs.py      manual entry, tasks, settings
+    export_dialog.py  review the event, pick the calendar
+    theme.py        colours and ttk styling
+    async_task.py   keeps calendar calls off the UI thread
+```
+
+Adding another calendar service means writing one class with `list_calendars()` and
+`export()` and registering it in `exporters/__init__.py`; the UI picks it up from there.

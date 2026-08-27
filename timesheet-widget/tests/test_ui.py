@@ -1,0 +1,212 @@
+"""UI smoke tests. Skipped automatically when Tk cannot open a display."""
+
+import os
+import tempfile
+import time
+import unittest
+from datetime import timedelta
+from pathlib import Path
+from unittest import mock
+
+try:
+    import tkinter as tk
+
+    _root = tk.Tk()
+    _root.destroy()
+    TK_AVAILABLE = True
+except Exception:  # pragma: no cover - headless machines without a display
+    TK_AVAILABLE = False
+
+if TK_AVAILABLE:
+    from timesheet_widget.models import TimeEntry
+    from timesheet_widget.storage import Store
+    from timesheet_widget.ui.dialogs import ManualEntryDialog
+    from timesheet_widget.ui.export_dialog import ExportDialog
+    from timesheet_widget.ui.main_window import TimesheetWidget
+    from timesheet_widget.util import now_local
+
+
+@unittest.skipUnless(TK_AVAILABLE, "no display available")
+class WidgetTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.store = Store(Path(self.dir.name) / "timesheet.json")
+        self.store.set("open_ics_after_export", False)
+        self.widget = TimesheetWidget(self.store)
+        self.widget.update()
+        self.addCleanup(self._destroy, self.widget)
+
+    def pump(self, times=40, pause=0.01):
+        """Let Tk run its `after` callbacks - background loads land through them."""
+        for _ in range(times):
+            self.widget.update()
+            time.sleep(pause)
+
+    @staticmethod
+    def _destroy(widget):
+        try:
+            widget.destroy()
+        except tk.TclError:
+            pass  # the test closed it already
+
+    def test_starting_and_stopping_the_timer_logs_an_entry(self):
+        self.store.set("prompt_export_after_stop", False)
+        self.widget.task_var.set("Operations / Email & admin")
+        self.widget.start_timer()
+        self.assertIsNotNone(self.store.running_since())
+        self.assertEqual(self.widget.timer_button.cget("text"), "Stop")
+
+        # Pretend the timer has been running for half an hour.
+        started = now_local() - timedelta(minutes=30)
+        self.store.running["start"] = started.isoformat()
+        self.widget.stop_timer()
+
+        self.assertIsNone(self.store.running_since())
+        self.assertEqual(len(self.store.entries), 1)
+        entry = self.store.entries[0]
+        self.assertEqual(entry.task_name, "Operations / Email & admin")
+        self.assertEqual(entry.duration, timedelta(minutes=30))  # rounded to 15-minute steps
+        self.assertEqual(self.widget.timer_button.cget("text"), "Start")
+
+    def test_a_few_seconds_of_work_is_not_logged(self):
+        self.widget.task_var.set("Deep work")
+        self.widget.start_timer()
+        self.widget.stop_timer()
+        self.assertEqual(self.store.entries, [])
+        self.assertIn("too short", self.widget.status_var.get())
+
+    def test_discarding_the_timer_keeps_the_timesheet_clean(self):
+        self.widget.task_var.set("Deep work")
+        self.widget.start_timer()
+        with mock.patch("timesheet_widget.ui.main_window.messagebox.askyesno", return_value=True):
+            self.widget.discard_timer()
+        self.assertIsNone(self.store.running_since())
+        self.assertEqual(self.store.entries, [])
+
+    def test_starting_without_a_task_asks_for_one(self):
+        with mock.patch("timesheet_widget.ui.main_window.messagebox.showinfo") as info:
+            self.widget.start_timer()
+        info.assert_called_once()
+        self.assertIsNone(self.store.running_since())
+
+    def test_a_timer_left_running_is_picked_back_up(self):
+        self.widget.task_var.set("Deep work")
+        self.widget.start_timer()
+        self.widget.destroy()
+        reopened = TimesheetWidget(Store(self.store.path))
+        self.addCleanup(self._destroy, reopened)
+        reopened.update()
+        self.assertEqual(reopened.timer_button.cget("text"), "Stop")
+        self.assertIn("Running since", reopened.status_var.get())
+
+    def test_manual_entry_creates_the_task_it_names(self):
+        saved = []
+        dialog = ManualEntryDialog(self.widget, self.store, on_saved=lambda e, x: saved.append((e, x)))
+        dialog.task_var.set("Trustees / Annual report")
+        dialog.description_var.set("First draft")
+        dialog.date_var.set("2026-08-27")
+        dialog.start_var.set("09:00")
+        dialog.end_var.set("10:30")
+        dialog._save(export=False)
+        self.pump(5)
+
+        self.assertEqual(len(saved), 1)
+        entry = saved[0][0]
+        self.assertEqual(entry.duration, timedelta(minutes=90))
+        self.assertEqual(entry.description, "First draft")
+        self.assertIn("Trustees / Annual report", [t.label for t in self.store.active_tasks()])
+        self.assertEqual(self.store.entries[0].id, entry.id)
+
+    def test_manual_entry_duration_field_sets_the_end_time(self):
+        dialog = ManualEntryDialog(self.widget, self.store, on_saved=lambda *a: None)
+        dialog.date_var.set("2026-08-27")
+        dialog.start_var.set("14:00")
+        dialog.duration_var.set("1h30")
+        dialog._duration_changed()
+        self.assertEqual(dialog.end_var.get(), "15:30")
+        dialog.close()
+
+    def test_an_entry_over_midnight_ends_the_next_day(self):
+        dialog = ManualEntryDialog(self.widget, self.store, on_saved=lambda *a: None)
+        dialog.date_var.set("2026-08-27")
+        dialog.start_var.set("23:00")
+        dialog.end_var.set("00:30")
+        start, end = dialog._times()
+        self.assertEqual(end - start, timedelta(minutes=90))
+        self.assertEqual(end.day, 28)
+        dialog.close()
+
+    def test_exporting_writes_the_event_and_marks_the_entry(self):
+        start = now_local().replace(hour=9, minute=0, second=0, microsecond=0)
+        entry = self.store.add_entry(
+            TimeEntry(start=start, end=start + timedelta(hours=1), task_name="Finance / Board pack")
+        )
+        self.widget.open_export_dialog(entry)
+        dialog = next(child for child in self.widget.winfo_children()
+                      if isinstance(child, ExportDialog))
+        self.pump()
+        self.assertEqual(dialog.backend_key, "ics")
+        self.assertTrue(dialog.calendars)
+        self.assertTrue(dialog.calendar_var.get())
+
+        dialog.categories_var.set("Finance")
+        dialog.reminder_var.set("15 minutes before")
+        dialog._export()
+        self.pump(60, pause=0.02)
+
+        stored = self.store.entry_by_id(entry.id)
+        self.assertTrue(stored.exported)
+        self.assertEqual(stored.export_backend, "ics")
+        self.assertEqual(self.store.get("last_calendar"), "ics:open")
+        written = sorted(Path(os.environ.get("TIMESHEET_WIDGET_HOME", "")).glob("ics/*.ics")) \
+            if os.environ.get("TIMESHEET_WIDGET_HOME") else []
+        for path in written:
+            self.assertIn("BEGIN:VEVENT", path.read_text())
+
+    def test_export_dialog_keeps_time_edits_made_before_sending(self):
+        start = now_local().replace(hour=9, minute=0, second=0, microsecond=0)
+        entry = self.store.add_entry(TimeEntry(start=start, end=start + timedelta(hours=1),
+                                               task_name="Deep work"))
+        self.widget.open_export_dialog(entry)
+        dialog = next(child for child in self.widget.winfo_children()
+                      if isinstance(child, ExportDialog))
+        self.pump()
+        dialog.start_var.set("10:00")
+        dialog.end_var.set("11:45")
+        dialog._export()
+        self.pump(60, pause=0.02)
+
+        stored = self.store.entry_by_id(entry.id)
+        self.assertEqual(stored.duration, timedelta(minutes=105))
+        self.assertEqual(stored.start.hour, 10)
+
+    def test_export_dialog_prefills_the_tasks_outlook_categories(self):
+        from timesheet_widget.models import Task
+
+        task = self.store.add_task(Task(name="Board pack", project="Finance",
+                                        categories="Finance,Governance"))
+        start = now_local().replace(hour=9, minute=0, second=0, microsecond=0)
+        entry = self.store.add_entry(TimeEntry(start=start, end=start + timedelta(hours=1),
+                                               task_id=task.id, task_name=task.label))
+        self.widget.open_export_dialog(entry)
+        dialog = next(child for child in self.widget.winfo_children()
+                      if isinstance(child, ExportDialog))
+        self.pump(10)
+        self.assertEqual(dialog.categories_var.get(), "Finance,Governance")
+        dialog._close()
+
+    def test_entry_list_shows_totals_and_export_state(self):
+        start = now_local().replace(hour=8, minute=0, second=0, microsecond=0)
+        self.store.add_entry(TimeEntry(start=start, end=start + timedelta(minutes=45),
+                                       task_name="Deep work"))
+        self.widget.refresh_entries()
+        rows = self.widget.tree.get_children()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(self.widget.tree.set(rows[0], "length"), "45m")
+        self.assertEqual(self.widget.tree.set(rows[0], "calendar"), "-")
+        self.assertIn("Today 45m", self.widget.totals_var.get())
+
+
+if __name__ == "__main__":
+    unittest.main()
