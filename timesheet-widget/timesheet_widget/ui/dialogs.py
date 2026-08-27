@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
+import csv
 import tkinter as tk
-from datetime import timedelta
-from tkinter import messagebox
+from datetime import datetime, timedelta
+from tkinter import filedialog, messagebox
 from typing import Callable, Optional
 
 from ..models import Task, TimeEntry
-from ..storage import Store
+from ..storage import Store, csv_rows
 from ..util import (
     combine,
     format_hm,
     now_local,
     parse_date_input,
     parse_duration_input,
+    preset_range,
 )
 from . import theme
 from .widgets import (Card, PillButton, Select, Separator, Switch, TaskDropdown,
@@ -401,6 +403,124 @@ class TasksDialog(Sheet):
         message = (f"Added {added} claim item{'s' if added != 1 else ''}."
                    if added else "Every claim item is already in the list.")
         messagebox.showinfo("BOQ task list", message, parent=self)
+
+
+class ExportCsvDialog(Sheet):
+    """Pick a date range, see what it covers, save those entries as CSV."""
+
+    PRESETS = ["This week", "Last week", "This month", "Last month", "Today",
+               "All entries", "Custom range"]
+
+    def __init__(self, master, store: Store,
+                 on_done: Callable[[int, str], None]) -> None:
+        super().__init__(master, "Export CSV",
+                         "Entries whose day falls inside the range are included.")
+        self.store = store
+        self.on_done = on_done
+
+        self.preset_var = tk.StringVar(value="This month")
+        self.from_var = tk.StringVar()
+        self.to_var = tk.StringVar()
+        self.summary_var = tk.StringVar()
+
+        card = Card(self.content, padding=theme.SPACE_L)
+        card.pack(fill="x")
+        card.stretch_body()
+        body = card.body
+        surface = self.palette.surface
+
+        field_label(body, "RANGE", surface)
+        self.preset_select = Select(body, values=self.PRESETS, variable=self.preset_var,
+                                    background=surface, command=lambda _v: self._preset_changed())
+        self.preset_select.pack(fill="x")
+
+        dates = tk.Frame(body, bg=surface)
+        dates.pack(fill="x", pady=(theme.SPACE_M, 0))
+        for index, (label, var) in enumerate((("FROM", self.from_var), ("TO", self.to_var))):
+            column = tk.Frame(dates, bg=surface)
+            column.pack(side="left", fill="x", expand=True, padx=(0, 8 if index == 0 else 0))
+            field_label(column, label, surface)
+            field = TextField(column, textvariable=var, background=surface, width=12)
+            field.pack(fill="x")
+            field.bind_keys("<KeyRelease>", lambda _e: self._dates_edited())
+
+        tk.Label(body, textvariable=self.summary_var, font=theme.font("caption"), bg=surface,
+                 fg=self.palette.text_secondary).pack(anchor="w", pady=(theme.SPACE_S, 0))
+
+        self.save_button = PillButton(self.footer, text="Save CSV…", variant="primary",
+                                      height=34, command=self._save)
+        self.save_button.pack(side="right")
+        PillButton(self.footer, text="Cancel", variant="plain", height=34,
+                   command=self.close).pack(side="right", padx=(0, theme.SPACE_S))
+
+        self._preset_changed()
+        self.show(master)
+
+    # ------------------------------------------------------------- the range
+    def _preset_changed(self) -> None:
+        name = self.preset_var.get()
+        bounds = preset_range(name)
+        if bounds is None and name == "All entries" and self.store.entries:
+            starts = [e.start for e in self.store.entries]
+            bounds = (min(starts), max(starts))
+        if bounds is not None:
+            self.from_var.set(bounds[0].strftime("%Y-%m-%d"))
+            self.to_var.set(bounds[1].strftime("%Y-%m-%d"))
+        self._refresh_summary()
+
+    def _dates_edited(self) -> None:
+        """Typing a date means the presets no longer describe the range."""
+        if self.preset_var.get() != "Custom range":
+            self.preset_var.set("Custom range")
+        self._refresh_summary()
+
+    def _range(self) -> tuple[datetime, datetime]:
+        start = parse_date_input(self.from_var.get())
+        end = parse_date_input(self.to_var.get())
+        if end < start:
+            raise ValueError("The To date is before the From date.")
+        return start, end
+
+    def _entries(self) -> list[TimeEntry]:
+        start, end = self._range()
+        return self.store.entries_between(start, end + timedelta(days=1))
+
+    def _refresh_summary(self) -> None:
+        try:
+            entries = self._entries()
+        except ValueError as exc:
+            self.summary_var.set(str(exc))
+            return
+        total = sum((e.duration for e in entries), timedelta())
+        count = len(entries)
+        noun = "entry" if count == 1 else "entries"
+        self.summary_var.set(f"{count} {noun}  ·  {format_hm(total)}")
+
+    # ----------------------------------------------------------------- save
+    def _save(self) -> None:
+        try:
+            start, end = self._range()
+            entries = self._entries()
+        except ValueError as exc:
+            messagebox.showwarning("Check the dates", str(exc), parent=self)
+            return
+        if not entries:
+            messagebox.showinfo("Nothing to export",
+                                "There are no entries in that range.", parent=self)
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self,
+            title="Export timesheet",
+            defaultextension=".csv",
+            initialfile=f"timesheet-{start:%Y-%m-%d}-to-{end:%Y-%m-%d}.csv",
+            filetypes=[("CSV file", "*.csv")],
+        )
+        if not path:
+            return
+        with open(path, "w", newline="", encoding="utf-8-sig") as handle:
+            csv.writer(handle).writerows(csv_rows(entries))
+        self.close()
+        self.on_done(len(entries), path)
 
 
 class SettingsDialog(Sheet):

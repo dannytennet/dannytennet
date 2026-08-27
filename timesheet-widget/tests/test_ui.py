@@ -335,6 +335,59 @@ class WidgetTests(unittest.TestCase):
         self.assertIn("G15.02: Meals", [t.name for t in self.store.active_tasks()])
         dialog.close()
 
+    def test_csv_export_covers_only_the_chosen_date_range(self):
+        import csv as csv_module
+        from timesheet_widget.ui.dialogs import ExportCsvDialog
+
+        base = now_local().replace(hour=9, minute=0, second=0, microsecond=0)
+        inside = self.store.add_entry(TimeEntry(start=base, end=base + timedelta(hours=2),
+                                                task_name="G15.01: Overnight accommodation"))
+        self.store.add_entry(TimeEntry(start=base - timedelta(days=40),
+                                       end=base - timedelta(days=40) + timedelta(hours=1),
+                                       task_name="Too old"))
+
+        done = []
+        dialog = ExportCsvDialog(self.widget, self.store,
+                                 on_done=lambda count, path: done.append((count, path)))
+        self.pump(3)
+        dialog.preset_var.set("Custom range")
+        dialog.from_var.set(base.strftime("%Y-%m-%d"))
+        dialog.to_var.set(base.strftime("%Y-%m-%d"))
+        dialog._refresh_summary()
+        self.assertIn("1 entry", dialog.summary_var.get())
+        self.assertIn("2h", dialog.summary_var.get())
+
+        target = Path(self.dir.name) / "range.csv"
+        with mock.patch("timesheet_widget.ui.dialogs.filedialog.asksaveasfilename",
+                        return_value=str(target)):
+            dialog._save()
+        self.pump(3)
+
+        self.assertEqual(done, [(1, str(target))])
+        with open(target, newline="", encoding="utf-8-sig") as handle:
+            rows = list(csv_module.reader(handle))
+        self.assertEqual(rows[0][0], "Date")
+        self.assertEqual(len(rows), 2)                       # header + the one inside entry
+        self.assertIn(inside.task_name, rows[1])
+        self.assertNotIn("Too old", [cell for row in rows for cell in row])
+
+    def test_csv_export_rejects_a_backwards_range(self):
+        from timesheet_widget.ui.dialogs import ExportCsvDialog
+
+        base = now_local()
+        self.store.add_entry(TimeEntry(start=base - timedelta(hours=2), end=base,
+                                       task_name="Deep work"))
+        dialog = ExportCsvDialog(self.widget, self.store, on_done=lambda *a: None)
+        self.pump(3)
+        dialog.from_var.set("2026-08-27")
+        dialog.to_var.set("2026-08-01")
+        with mock.patch("timesheet_widget.ui.dialogs.messagebox.showwarning") as warn, \
+             mock.patch("timesheet_widget.ui.dialogs.filedialog.asksaveasfilename") as ask:
+            dialog._save()
+        warn.assert_called_once()
+        ask.assert_not_called()
+        dialog.close()
+
     def test_entry_list_shows_totals_and_export_state(self):
         start = now_local().replace(hour=8, minute=0, second=0, microsecond=0)
         self.store.add_entry(TimeEntry(start=start, end=start + timedelta(minutes=45),

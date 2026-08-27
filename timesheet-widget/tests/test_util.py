@@ -72,6 +72,31 @@ class RoundingTests(unittest.TestCase):
         self.assertEqual(util.round_dt(self.at(9, 6), 15, "nearest").minute, 0)
 
 
+class PresetRangeTests(unittest.TestCase):
+    def setUp(self):
+        self.thursday = datetime(2026, 8, 27, 14, 30).astimezone()
+
+    def bounds(self, name):
+        result = util.preset_range(name, self.thursday)
+        return None if result is None else tuple(d.strftime("%Y-%m-%d") for d in result)
+
+    def test_fixed_presets_cover_the_expected_days(self):
+        self.assertEqual(self.bounds("Today"), ("2026-08-27", "2026-08-27"))
+        self.assertEqual(self.bounds("This week"), ("2026-08-24", "2026-08-30"))
+        self.assertEqual(self.bounds("Last week"), ("2026-08-17", "2026-08-23"))
+        self.assertEqual(self.bounds("This month"), ("2026-08-01", "2026-08-31"))
+        self.assertEqual(self.bounds("Last month"), ("2026-07-01", "2026-07-31"))
+
+    def test_month_presets_survive_january_and_year_ends(self):
+        self.thursday = datetime(2026, 1, 15).astimezone()
+        self.assertEqual(self.bounds("This month"), ("2026-01-01", "2026-01-31"))
+        self.assertEqual(self.bounds("Last month"), ("2025-12-01", "2025-12-31"))
+
+    def test_open_ended_presets_have_no_fixed_range(self):
+        self.assertIsNone(self.bounds("All entries"))
+        self.assertIsNone(self.bounds("Custom range"))
+
+
 class FormattingTests(unittest.TestCase):
     def test_clock_and_summary_text(self):
         self.assertEqual(util.format_duration(timedelta(seconds=3909)), "1:05:09")

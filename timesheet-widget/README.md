@@ -135,8 +135,11 @@ whichever mode you closed it in.
 preselects it, so repeat work is two clicks. Sent entries are greyed out in the list and
 marked *Sent*.
 
-**CSV.** **Export CSV** writes every entry (date, start, end, hours, task, notes, calendar)
-for pasting into a timesheet or expenses claim.
+**CSV.** **••• → Export timesheet as CSV…** opens a range picker - this week, last week,
+this month, last month, today, everything, or any custom From/To dates - shows how many
+entries and hours the range covers, and saves them (date, start, end, hours, task, notes,
+calendar) for pasting into a timesheet or claim. The suggested filename carries the range,
+e.g. `timesheet-2026-08-01-to-2026-08-31.csv`.
 
 Shortcuts: `Ctrl+N` adds a manual entry, `Ctrl+Enter` starts or stops the timer, `Ctrl+M` toggles mini mode.
 

@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-import csv
 import queue
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import messagebox
 from typing import Optional
 
 from .. import APP_NAME, __version__
 from ..exporters import Calendar, ExportResult, build_exporters, pick_backend
 from ..models import Task, TimeEntry
-from ..storage import Store, csv_rows
+from ..storage import Store
 from ..util import format_duration, format_hm, now_local, round_entry_times
 from . import theme
-from .dialogs import ManualEntryDialog, SettingsDialog, TasksDialog
+from .dialogs import ExportCsvDialog, ManualEntryDialog, SettingsDialog, TasksDialog
 from .compact_bar import BAR_HEIGHT, BAR_WIDTH, CompactBar
 from .entry_list import EntryList
 from .export_dialog import ExportDialog, SignInNotice
@@ -523,18 +522,11 @@ class TimesheetWidget(tk.Tk):
         if not self.store.entries:
             messagebox.showinfo(APP_NAME, "There are no entries to export yet.", parent=self)
             return
-        path = filedialog.asksaveasfilename(
-            parent=self,
-            title="Export timesheet",
-            defaultextension=".csv",
-            initialfile=f"timesheet-{now_local():%Y-%m-%d}.csv",
-            filetypes=[("CSV file", "*.csv")],
-        )
-        if not path:
-            return
-        with open(path, "w", newline="", encoding="utf-8-sig") as handle:
-            csv.writer(handle).writerows(csv_rows(self.store.entries))
-        self.status_var.set(f"Exported {len(self.store.entries)} entries to CSV")
+        ExportCsvDialog(self, self.store, on_done=self._csv_exported)
+
+    def _csv_exported(self, count: int, path: str) -> None:
+        noun = "entry" if count == 1 else "entries"
+        self.status_var.set(f"Exported {count} {noun} to CSV")
 
     # ------------------------------------------------------------- window
     def _restore_geometry(self) -> None:

@@ -203,3 +203,28 @@ def parse_duration_input(text: str) -> timedelta:
     if total <= timedelta():
         raise ValueError("Duration must be greater than zero.")
     return total
+
+
+def preset_range(name: str, today: Optional[datetime] = None) -> Optional[tuple[datetime, datetime]]:
+    """The (first day, last day) a named export preset covers, both inclusive.
+
+    Weeks run Monday to Sunday. Returns ``None`` for names with no fixed range
+    ("All entries", "Custom range").
+    """
+    day = (today or now_local()).replace(hour=0, minute=0, second=0, microsecond=0)
+    if name == "Today":
+        return day, day
+    if name == "This week":
+        start = day - timedelta(days=day.weekday())
+        return start, start + timedelta(days=6)
+    if name == "Last week":
+        start = day - timedelta(days=day.weekday() + 7)
+        return start, start + timedelta(days=6)
+    if name == "This month":
+        first = day.replace(day=1)
+        next_month = (first + timedelta(days=32)).replace(day=1)
+        return first, next_month - timedelta(days=1)
+    if name == "Last month":
+        end = day.replace(day=1) - timedelta(days=1)
+        return end.replace(day=1), end
+    return None
