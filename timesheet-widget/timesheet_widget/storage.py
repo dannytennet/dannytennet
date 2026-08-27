@@ -95,11 +95,38 @@ class Store:
             pass
 
     def _seed_examples(self) -> None:
-        self.tasks = [
-            Task(name="Email & admin", project="Operations"),
-            Task(name="Team meeting", project="Leadership"),
-            Task(name="Deep work", project=""),
-        ]
+        """A fresh data file starts with the Bill of Quantities claim items."""
+        self.tasks = [Task(name=t["name"], categories=t.get("categories", ""))
+                      for t in self._boq_entries()]
+        if not self.tasks:  # pragma: no cover - only if the generated list is removed
+            self.tasks = [Task(name="Deep work")]
+
+    @staticmethod
+    def _boq_entries() -> list[dict[str, str]]:
+        try:
+            from .boq_tasks import TASKS
+        except ImportError:  # pragma: no cover
+            return []
+        return TASKS
+
+    def add_missing_boq_tasks(self) -> int:
+        """Add BOQ claim items that are not in the task list yet.
+
+        Existing tasks (and archived ones) are left alone, so running this
+        repeatedly - or after pruning the list down - never duplicates.
+        Returns how many tasks were added.
+        """
+        known = {t.name.lower() for t in self.tasks}
+        added = 0
+        for entry in self._boq_entries():
+            if entry["name"].lower() in known:
+                continue
+            self.tasks.append(Task(name=entry["name"],
+                                   categories=entry.get("categories", "")))
+            added += 1
+        if added:
+            self.save()
+        return added
 
     # --------------------------------------------------------------- tasks
     def active_tasks(self) -> list[Task]:

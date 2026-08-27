@@ -609,3 +609,48 @@ class VectorIcon(tk.Canvas):
                                   width=stroke)
             self.create_rectangle(*point(0.24, 0.6), *point(0.76, 0.72), fill=colour,
                                   outline=colour)
+
+
+def popup_task_menu(parent, tasks, on_pick: Callable[[str], None],
+                    extra: Optional[list[tuple[str, Callable[[], None]]]] = None,
+                    x: Optional[int] = None, y: Optional[int] = None) -> tk.Menu:
+    """Show the task picker.
+
+    A short list is a flat menu. A long one (a BOQ import, say) is grouped by
+    each task's category - the claim phase - as cascading submenus, with any
+    uncategorised tasks listed first.
+    """
+    menu = tk.Menu(parent, tearoff=0)
+    if not tasks:
+        menu.add_command(label="No saved tasks yet", state="disabled")
+    elif len(tasks) <= 15:
+        for task in tasks:
+            menu.add_command(label=task.label,
+                             command=lambda value=task.label: on_pick(value))
+    else:
+        loose = [t for t in tasks if not t.categories]
+        for task in loose:
+            menu.add_command(label=task.label,
+                             command=lambda value=task.label: on_pick(value))
+        if loose:
+            menu.add_separator()
+        groups: dict[str, list] = {}
+        for task in tasks:
+            if task.categories:
+                groups.setdefault(task.categories, []).append(task)
+        for phase in sorted(groups):
+            submenu = tk.Menu(menu, tearoff=0)
+            for task in groups[phase]:
+                submenu.add_command(label=task.label,
+                                    command=lambda value=task.label: on_pick(value))
+            menu.add_cascade(label=phase, menu=submenu)
+    if extra:
+        menu.add_separator()
+        for label, command in extra:
+            menu.add_command(label=label, command=command)
+    try:
+        menu.tk_popup(x if x is not None else parent.winfo_pointerx(),
+                      y if y is not None else parent.winfo_pointery())
+    finally:
+        menu.grab_release()
+    return menu

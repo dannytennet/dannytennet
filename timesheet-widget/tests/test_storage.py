@@ -25,6 +25,43 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(self.path.exists())
         self.assertTrue(self.store.active_tasks())
 
+    def test_fresh_store_is_seeded_with_the_boq_claim_items(self):
+        from timesheet_widget.boq_tasks import TASKS
+
+        tasks = self.store.active_tasks()
+        self.assertEqual(len(tasks), len(TASKS))
+        self.assertEqual(len(TASKS), 92)
+        by_name = {t.name: t for t in tasks}
+        self.assertIn("G15.01: Overnight accommodation", by_name)
+        self.assertEqual(by_name["G15.01: Overnight accommodation"].categories,
+                         "Disbursements")
+        self.assertIn("P12.09: Prepare acquisition agreement and covering letter to owner",
+                      by_name)
+        for task in tasks:   # every entry follows the "Claim Item: Description" style
+            self.assertRegex(task.name, r"^\S+: .+")
+
+    def test_add_missing_boq_tasks_fills_gaps_without_duplicating(self):
+        victim = next(t for t in self.store.active_tasks()
+                      if t.name == "G15.02: Meals")
+        self.store.remove_task(victim.id)
+        own = self.store.add_task(Task(name="My own admin"))
+
+        added = self.store.add_missing_boq_tasks()
+        self.assertEqual(added, 1)                      # only the deleted one comes back
+        names = [t.name for t in self.store.active_tasks()]
+        self.assertIn("G15.02: Meals", names)
+        self.assertIn(own.name, names)
+        self.assertEqual(names.count("G15.02: Meals"), 1)
+
+        self.assertEqual(self.store.add_missing_boq_tasks(), 0)   # idempotent
+
+    def test_boq_restore_leaves_archived_tasks_archived(self):
+        task = next(t for t in self.store.active_tasks() if t.name == "G15.03: Flight costs")
+        self.store.add_entry(self.entry(task_id=task.id, task_name=task.name))
+        self.store.remove_task(task.id)                 # archives, because it has entries
+        self.assertEqual(self.store.add_missing_boq_tasks(), 0)
+        self.assertTrue(self.store.task_by_id(task.id).archived)
+
     def test_entries_survive_a_restart(self):
         entry = self.store.add_entry(self.entry(task_name="Board pack"))
         reopened = Store(self.path)

@@ -18,7 +18,7 @@ from .dialogs import ManualEntryDialog, SettingsDialog, TasksDialog
 from .compact_bar import BAR_HEIGHT, BAR_WIDTH, CompactBar
 from .entry_list import EntryList
 from .export_dialog import ExportDialog, SignInNotice
-from .widgets import Card, IconButton, PillButton, TextField, VectorIcon
+from .widgets import Card, IconButton, PillButton, TextField, VectorIcon, popup_task_menu
 
 MIN_ENTRY_SECONDS = 30
 
@@ -162,22 +162,16 @@ class TimesheetWidget(tk.Tk):
 
     # ---------------------------------------------------------------- tasks
     def refresh_tasks(self) -> None:
-        self._task_labels = [t.label for t in self.store.active_tasks()]
+        pass  # the picker reads the store live when it opens
 
     def _show_task_menu(self) -> None:
         """The chevron lists saved tasks; the field itself accepts new ones."""
-        menu = tk.Menu(self, tearoff=0)
-        for label in self._task_labels:
-            menu.add_command(label=label, command=lambda value=label: self._pick_task(value))
-        if not self._task_labels:
-            menu.add_command(label="No saved tasks yet", state="disabled")
-        menu.add_separator()
-        menu.add_command(label="Manage tasks…", command=self.manage_tasks)
-        try:
-            widget = self.task_menu_button
-            menu.tk_popup(widget.winfo_rootx() - 180, widget.winfo_rooty() + widget.winfo_height())
-        finally:
-            menu.grab_release()
+        widget = self.task_menu_button
+        popup_task_menu(
+            self, self.store.active_tasks(), self._pick_task,
+            extra=[("Manage tasks…", self.manage_tasks)],
+            x=widget.winfo_rootx() - 180, y=widget.winfo_rooty() + widget.winfo_height(),
+        )
 
     def _pick_task(self, label: str) -> None:
         self.task_field.set(label)

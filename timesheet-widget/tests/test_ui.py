@@ -288,6 +288,35 @@ class WidgetTests(unittest.TestCase):
         reopened.update()
         self.assertTrue(reopened.compact_mode)
 
+    def test_task_picker_groups_the_boq_claim_items_by_phase(self):
+        from timesheet_widget.ui.widgets import popup_task_menu
+
+        picked = []
+        menu = popup_task_menu(self.widget, self.store.active_tasks(), picked.append,
+                               x=10, y=10)
+        try:
+            end = menu.index("end")
+            cascades = [menu.entrycget(i, "label") for i in range(end + 1)
+                        if menu.type(i) == "cascade"]
+            self.assertIn("Disbursements", cascades)
+            self.assertIn("2 - Payments", cascades)
+            self.assertGreaterEqual(len(cascades), 8)
+        finally:
+            menu.unpost()
+            menu.destroy()
+
+    def test_tasks_sheet_can_restore_the_boq_list(self):
+        from timesheet_widget.ui.dialogs import TasksDialog
+
+        victim = next(t for t in self.store.active_tasks() if t.name == "G15.02: Meals")
+        self.store.remove_task(victim.id)
+        dialog = TasksDialog(self.widget, self.store, on_change=lambda: None)
+        with mock.patch("timesheet_widget.ui.dialogs.messagebox.showinfo") as info:
+            dialog._add_boq()
+        self.assertIn("Added 1", info.call_args[0][1])
+        self.assertIn("G15.02: Meals", [t.name for t in self.store.active_tasks()])
+        dialog.close()
+
     def test_entry_list_shows_totals_and_export_state(self):
         start = now_local().replace(hour=8, minute=0, second=0, microsecond=0)
         self.store.add_entry(TimeEntry(start=start, end=start + timedelta(minutes=45),

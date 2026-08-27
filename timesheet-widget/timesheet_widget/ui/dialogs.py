@@ -17,7 +17,8 @@ from ..util import (
     parse_duration_input,
 )
 from . import theme
-from .widgets import Card, PillButton, Select, Separator, Switch, TextField, ellipsize
+from .widgets import (Card, PillButton, Select, Separator, Switch, TextField,
+                      ellipsize, popup_task_menu)
 
 
 class Sheet(tk.Toplevel):
@@ -169,14 +170,7 @@ class ManualEntryDialog(Sheet):
                    command=self.close).pack(side="left")
 
     def _show_task_menu(self) -> None:
-        menu = tk.Menu(self, tearoff=0)
-        for task in self.store.active_tasks():
-            menu.add_command(label=task.label,
-                             command=lambda value=task.label: self.task_field.set(value))
-        try:
-            menu.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
-        finally:
-            menu.grab_release()
+        popup_task_menu(self, self.store.active_tasks(), self.task_field.set)
 
     # ------------------------------------------------------------- helpers
     def _duration_changed(self) -> None:
@@ -274,6 +268,11 @@ class TasksDialog(Sheet):
         self.list_canvas.pack(fill="both", expand=True, pady=theme.SPACE_S)
         self.list_canvas.bind("<Button-1>", self._on_click)
         self.list_canvas.bind("<Configure>", lambda _e: self._reload())
+        self.list_canvas.bind("<MouseWheel>",
+                              lambda e: self.list_canvas.yview_scroll(-1 if e.delta > 0 else 1,
+                                                                      "units"))
+        self.list_canvas.bind("<Button-4>", lambda _e: self.list_canvas.yview_scroll(-3, "units"))
+        self.list_canvas.bind("<Button-5>", lambda _e: self.list_canvas.yview_scroll(3, "units"))
 
         form = Card(self.content, padding=theme.SPACE_L)
         form.pack(fill="x", pady=(theme.SPACE_M, 0))
@@ -304,6 +303,8 @@ class TasksDialog(Sheet):
 
         PillButton(self.footer, text="Done", variant="primary", height=34,
                    command=self.close).pack(side="right")
+        PillButton(self.footer, text="Add BOQ items", height=34,
+                   command=self._add_boq).pack(side="left")
         self._reload()
         self.show(master)
 
@@ -385,6 +386,15 @@ class TasksDialog(Sheet):
             self.store.remove_task(task.id)
             self._clear()
             self.on_change()
+
+    def _add_boq(self) -> None:
+        """Bring in any Bill of Quantities claim items that are missing."""
+        added = self.store.add_missing_boq_tasks()
+        self._reload()
+        self.on_change()
+        message = (f"Added {added} claim item{'s' if added != 1 else ''}."
+                   if added else "Every claim item is already in the list.")
+        messagebox.showinfo("BOQ task list", message, parent=self)
 
 
 class SettingsDialog(Sheet):
