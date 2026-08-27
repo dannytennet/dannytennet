@@ -176,6 +176,7 @@ def _build_fonts(root) -> None:
     spec = {
         # name          family    size  weight
         "timer":       (display,   44, "normal"),
+        "timer_small": (display,   16, "bold"),
         "title":       (display,   15, "bold"),
         "headline":    (text,      12, "bold"),
         "body":        (text,      11, "normal"),
@@ -191,10 +192,12 @@ def _build_fonts(root) -> None:
         else:
             fonts[name] = tkfont.Font(root=root, family=family, size=size, weight=weight)
     # The clock needs even digit widths so it does not jitter every second.
-    fonts["timer"].configure(family=_first_family(
+    mono = _first_family(
         ("SF Mono", "Segoe UI Variable Display", "Inter Display", "Helvetica Neue", display),
         display,
-    ))
+    )
+    fonts["timer"].configure(family=mono)
+    fonts["timer_small"].configure(family=mono)
 
 
 def font(name: str) -> tkfont.Font:

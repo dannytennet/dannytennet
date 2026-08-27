@@ -112,6 +112,17 @@ minutes of work is logged as 45. Set it to *Exact minutes* to keep the real time
 **Editing.** Double-click any entry to change it. You can also adjust the subject and times
 in the export dialog itself - the changes are saved back onto the entry.
 
+**Mini mode.** The collapse button in the header (or `Ctrl+M`) shrinks the widget to a
+taskbar-height strip showing the task, the running clock and a Start/Stop button:
+
+![The mini bar](docs/compact-bar.png)
+
+The bar has no title bar - drag anywhere on it to move it, and it remembers where you left
+it. The pin keeps it above other windows (on by default; click to release). The brackets
+bring the full window back, as does stopping the timer when the export prompt is on, or
+pressing Start with no task chosen - both need the full window. The widget reopens in
+whichever mode you closed it in.
+
 **Which calendar.** The dialog remembers the last calendar you used for that task and
 preselects it, so repeat work is two clicks. Sent entries are greyed out in the list and
 marked *Sent*.
@@ -119,7 +130,7 @@ marked *Sent*.
 **CSV.** **Export CSV** writes every entry (date, start, end, hours, task, notes, calendar)
 for pasting into a timesheet or expenses claim.
 
-Shortcuts: `Ctrl+N` adds a manual entry, `Ctrl+Enter` starts or stops the timer.
+Shortcuts: `Ctrl+N` adds a manual entry, `Ctrl+Enter` starts or stops the timer, `Ctrl+M` toggles mini mode.
 
 ## How it looks
 
@@ -192,6 +203,7 @@ timesheet_widget/
     ics_file.py     .ics writer
   ui/
     main_window.py  the widget
+    compact_bar.py  the taskbar-height mini mode
     dialogs.py      manual entry, tasks, settings
     export_dialog.py  review the event, pick the calendar
     theme.py        colours and ttk styling

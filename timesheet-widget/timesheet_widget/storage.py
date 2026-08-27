@@ -33,6 +33,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "graph_tenant": "common",
     "last_calendar": "",         # "<backend>:<calendar id>"
     "window_geometry": "",
+    "compact_mode": False,
+    "compact_pinned": True,
+    "compact_geometry": "",
 }
 
 

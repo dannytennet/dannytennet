@@ -535,3 +535,77 @@ class Separator(tk.Frame):
         super().__init__(master, bg=parent_bg, **kwargs)
         line = tk.Frame(self, bg=theme.palette.separator, height=1)
         line.pack(fill="x", padx=(inset, 0))
+
+
+class VectorIcon(tk.Canvas):
+    """A small icon button whose glyph is drawn, not typed.
+
+    Kinds: ``compact`` (shrink to the mini bar), ``expand`` (back to the full
+    window), ``pin`` (keep on top - has an active state).
+    """
+
+    def __init__(self, master, kind: str, command: Optional[Callable[[], None]] = None,
+                 size: int = 28, active: bool = False, background: Optional[str] = None,
+                 **kwargs) -> None:
+        self.palette = theme.palette
+        self._parent_bg = background or master.cget("bg")
+        super().__init__(master, width=size, height=size, highlightthickness=0, bd=0,
+                         bg=self._parent_bg, **kwargs)
+        self.kind = kind
+        self._command = command
+        self._size = size
+        self._hovered = False
+        self.active = active
+        self.bind("<Enter>", lambda _e: self._hover(True))
+        self.bind("<Leave>", lambda _e: self._hover(False))
+        self.bind("<Button-1>", lambda _e: self.invoke())
+        self._draw()
+
+    def invoke(self) -> None:
+        if self._command:
+            self._command()
+
+    def set_active(self, active: bool) -> None:
+        self.active = active
+        self._draw()
+
+    def _hover(self, hovered: bool) -> None:
+        self._hovered = hovered
+        self.configure(cursor="hand2" if hovered else "")
+        self._draw()
+
+    def _draw(self) -> None:
+        self.delete("all")
+        size = self._size
+        if self._hovered:
+            rounded_rect(self, 0, 0, size, size, size / 2, fill=self.palette.fill_hover,
+                         outline="")
+        colour = (self.palette.accent if self.active
+                  else self.palette.text if self._hovered else self.palette.text_secondary)
+        stroke = max(2, size // 14)
+
+        def point(fx: float, fy: float) -> tuple[float, float]:
+            return fx * size, fy * size
+
+        if self.kind == "pin":
+            # A pushpin: round head, tapered body, stem.
+            head = size * 0.14
+            hx, hy = point(0.5, 0.36)
+            self.create_oval(hx - head, hy - head, hx + head, hy + head,
+                             fill=colour, outline=colour)
+            self.create_polygon(*point(0.38, 0.42), *point(0.62, 0.42), *point(0.5, 0.6),
+                                fill=colour, outline=colour)
+            self.create_line(*point(0.5, 0.58), *point(0.5, 0.78), fill=colour, width=stroke,
+                             capstyle="round")
+        elif self.kind == "expand":
+            # Two corner brackets pointing outwards.
+            for points in ((point(0.26, 0.44), point(0.26, 0.26), point(0.44, 0.26)),
+                           (point(0.74, 0.56), point(0.74, 0.74), point(0.56, 0.74))):
+                self.create_line(*points[0], *points[1], *points[2], fill=colour, width=stroke,
+                                 capstyle="round", joinstyle="round")
+        elif self.kind == "compact":
+            # A window collapsing to a bar at the bottom.
+            self.create_rectangle(*point(0.24, 0.28), *point(0.76, 0.72), outline=colour,
+                                  width=stroke)
+            self.create_rectangle(*point(0.24, 0.6), *point(0.76, 0.72), fill=colour,
+                                  outline=colour)

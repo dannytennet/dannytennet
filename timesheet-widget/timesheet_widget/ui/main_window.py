@@ -15,9 +15,10 @@ from ..storage import Store, csv_rows
 from ..util import format_duration, format_hm, now_local, round_entry_times
 from . import theme
 from .dialogs import ManualEntryDialog, SettingsDialog, TasksDialog
+from .compact_bar import BAR_HEIGHT, BAR_WIDTH, CompactBar
 from .entry_list import EntryList
 from .export_dialog import ExportDialog, SignInNotice
-from .widgets import Card, IconButton, PillButton, TextField
+from .widgets import Card, IconButton, PillButton, TextField, VectorIcon
 
 MIN_ENTRY_SECONDS = 30
 
@@ -36,6 +37,7 @@ class TimesheetWidget(tk.Tk):
         # only be touched from this one, so the notice comes across a queue.
         self._sign_in_urls: "queue.Queue[str]" = queue.Queue()
         self._sign_in_notice: Optional[SignInNotice] = None
+        self.compact_bar: Optional[CompactBar] = None
 
         self.clock_var = tk.StringVar(value="0:00:00")
         self.status_var = tk.StringVar(value="Ready when you are")
@@ -48,11 +50,14 @@ class TimesheetWidget(tk.Tk):
         self.refresh_tasks()
         self.refresh_entries()
         self._restore_running_timer()
+        if self.store.get("compact_mode"):
+            self.enter_compact()
         self._tick()
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.bind("<Control-n>", lambda _event: self.add_manual_entry())
         self.bind("<Control-Return>", lambda _event: self.toggle_timer())
+        self.bind("<Control-m>", lambda _event: self.toggle_compact())
 
     # -------------------------------------------------------------- layout
     def _build(self) -> None:
@@ -74,6 +79,8 @@ class TimesheetWidget(tk.Tk):
         IconButton(header, "⚙", command=self.open_settings).pack(side="right")
         self.menu_button = IconButton(header, "•••", command=self._show_overflow_menu)
         self.menu_button.pack(side="right", padx=(0, 2))
+        VectorIcon(header, "compact", command=self.enter_compact,
+                   background=self.palette.canvas).pack(side="right", padx=(0, 2))
 
     def _build_timer_card(self, parent) -> None:
         card = Card(parent, padding=theme.SPACE_L)
@@ -228,6 +235,77 @@ class TimesheetWidget(tk.Tk):
         if self.store.running:
             self._restore_running_timer()
 
+    # -------------------------------------------------------- compact mode
+    @property
+    def compact_mode(self) -> bool:
+        return self.compact_bar is not None
+
+    def toggle_compact(self) -> None:
+        if self.compact_mode:
+            self.exit_compact()
+        else:
+            self.enter_compact()
+
+    def enter_compact(self) -> None:
+        """Shrink to the taskbar-height strip."""
+        if self.compact_mode:
+            return
+        self.store.set("window_geometry", self.geometry())
+        self.root_frame.pack_forget()
+        self.compact_bar = CompactBar(
+            self,
+            clock_var=self.clock_var,
+            on_toggle_timer=self.toggle_timer,
+            on_expand=self.exit_compact,
+            on_pin_change=self._set_compact_pinned,
+            on_moved=self._compact_moved,
+            pinned=bool(self.store.get("compact_pinned", True)),
+        )
+        self.compact_bar.pack(fill="both", expand=True)
+        self.compact_bar.set_state(self.store.running is not None, self._task_text())
+        self.minsize(BAR_WIDTH, BAR_HEIGHT)
+        self._apply_frameless(True)
+        self.geometry(self._compact_geometry())
+        self.attributes("-topmost", bool(self.store.get("compact_pinned", True)))
+        self.store.set("compact_mode", True)
+
+    def exit_compact(self) -> None:
+        """Bring the full window back."""
+        if not self.compact_mode:
+            return
+        self.store.set("compact_geometry", f"+{self.winfo_x()}+{self.winfo_y()}")
+        self.compact_bar.destroy()
+        self.compact_bar = None
+        self.root_frame.pack(fill="both", expand=True, padx=theme.SPACE_L,
+                             pady=(theme.SPACE_M, theme.SPACE_L))
+        self.minsize(400, 560)
+        self._apply_frameless(False)
+        self._restore_geometry()
+        self.attributes("-topmost", bool(self.store.get("always_on_top")))
+        self.store.set("compact_mode", False)
+
+    def _apply_frameless(self, frameless: bool) -> None:
+        """Toggle the window border; re-map so the change actually takes."""
+        self.withdraw()
+        self.overrideredirect(frameless)
+        self.deiconify()
+        self.lift()
+
+    def _compact_geometry(self) -> str:
+        stored = self.store.get("compact_geometry", "")
+        if stored:
+            return f"{BAR_WIDTH}x{BAR_HEIGHT}{stored}"
+        x = max(0, self.winfo_screenwidth() - BAR_WIDTH - 16)
+        return f"{BAR_WIDTH}x{BAR_HEIGHT}+{x}+12"
+
+    def _compact_moved(self) -> None:
+        if self.compact_mode:
+            self.store.set("compact_geometry", f"+{self.winfo_x()}+{self.winfo_y()}")
+
+    def _set_compact_pinned(self, pinned: bool) -> None:
+        self.store.set("compact_pinned", pinned)
+        self.attributes("-topmost", pinned)
+
     # --------------------------------------------------------------- timer
     def _restore_running_timer(self) -> None:
         """Pick the timer back up if the widget was closed while it was running."""
@@ -245,6 +323,8 @@ class TimesheetWidget(tk.Tk):
         self.discard_button.configure(state="normal" if running else "disabled")
         self.task_field.set_enabled(not running)
         self.task_menu_button.set_enabled(not running)
+        if self.compact_bar is not None:
+            self.compact_bar.set_state(running, self._task_text())
 
     def toggle_timer(self) -> None:
         if self.store.running:
@@ -255,6 +335,9 @@ class TimesheetWidget(tk.Tk):
     def start_timer(self) -> None:
         task = self._selected_task()
         if task is None:
+            # No task to time yet - the mini bar has no picker, so open up.
+            if self.compact_mode:
+                self.exit_compact()
             messagebox.showinfo(APP_NAME, "Type what you are working on, or pick a saved task.",
                                 parent=self)
             self.task_field.focus_set()
@@ -291,6 +374,9 @@ class TimesheetWidget(tk.Tk):
         self.entry_list.select(entry.id)
         self.status_var.set(f"Logged {format_hm(entry.duration)}")
         if self.store.get("prompt_export_after_stop"):
+            # Reviewing the event needs the full window, not the mini bar.
+            if self.compact_mode:
+                self.exit_compact()
             self.open_export_dialog(entry)
 
     def discard_timer(self) -> None:
@@ -480,7 +566,10 @@ class TimesheetWidget(tk.Tk):
 
     def _on_close(self) -> None:
         try:
-            self.store.set("window_geometry", self.geometry())
+            if self.compact_mode:
+                self.store.set("compact_geometry", f"+{self.winfo_x()}+{self.winfo_y()}")
+            else:
+                self.store.set("window_geometry", self.geometry())
         except tk.TclError:  # pragma: no cover
             pass
         if self.store.running and not messagebox.askyesno(

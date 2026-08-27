@@ -209,6 +209,85 @@ class WidgetTests(unittest.TestCase):
         self.assertIsNone(self.widget._sign_in_notice)
         self.assertFalse(notice.winfo_exists())
 
+    def test_compact_mode_shrinks_to_a_pinned_frameless_bar(self):
+        self.widget.enter_compact()
+        self.pump(5)
+        self.assertTrue(self.widget.compact_mode)
+        self.assertTrue(bool(self.widget.overrideredirect()))
+        self.assertLessEqual(self.widget.winfo_height(), 60)
+        self.assertTrue(self.widget.compact_bar.pin_button.active)   # pinned by default
+        self.assertTrue(self.store.get("compact_mode"))
+
+    def test_expanding_restores_the_full_window(self):
+        self.widget.enter_compact()
+        self.pump(5)
+        self.widget.exit_compact()
+        self.pump(5)
+        self.assertFalse(self.widget.compact_mode)
+        self.assertFalse(bool(self.widget.overrideredirect()))
+        self.assertGreater(self.widget.winfo_height(), 400)
+        self.assertFalse(self.store.get("compact_mode"))
+
+    def test_compact_bar_starts_and_stops_the_timer(self):
+        self.store.set("prompt_export_after_stop", False)
+        self.widget.task_field.set("Deep work")
+        self.widget.enter_compact()
+        self.pump(5)
+        self.widget.compact_bar.timer_button.invoke()
+        self.assertIsNotNone(self.store.running_since())
+        self.assertEqual(self.widget.compact_bar.timer_button.cget("text"), "Stop")
+
+        started = now_local() - timedelta(minutes=30)
+        self.store.running["start"] = started.isoformat()
+        self.widget.compact_bar.timer_button.invoke()
+        self.assertIsNone(self.store.running_since())
+        self.assertEqual(len(self.store.entries), 1)
+        self.assertTrue(self.widget.compact_mode)   # no prompt, so it stays small
+        self.assertEqual(self.widget.compact_bar.timer_button.cget("text"), "Start")
+
+    def test_stopping_from_compact_expands_to_review_the_export(self):
+        self.store.set("prompt_export_after_stop", True)
+        self.widget.task_field.set("Deep work")
+        self.widget.enter_compact()
+        self.pump(5)
+        self.widget.compact_bar.timer_button.invoke()
+        self.store.running["start"] = (now_local() - timedelta(minutes=30)).isoformat()
+        self.widget.compact_bar.timer_button.invoke()
+        self.pump(10)
+        self.assertFalse(self.widget.compact_mode)
+        dialog = next(child for child in self.widget.winfo_children()
+                      if isinstance(child, ExportDialog))
+        dialog._close()
+
+    def test_starting_from_compact_without_a_task_expands_for_the_picker(self):
+        self.widget.enter_compact()
+        self.pump(5)
+        with mock.patch("timesheet_widget.ui.main_window.messagebox.showinfo"):
+            self.widget.compact_bar.timer_button.invoke()
+        self.assertFalse(self.widget.compact_mode)
+        self.assertIsNone(self.store.running_since())
+
+    def test_unpinning_the_bar_releases_always_on_top(self):
+        # There is no window manager under Xvfb, so the X -topmost attribute
+        # cannot be read back reliably; assert the persisted intent instead.
+        self.widget.enter_compact()
+        self.pump(5)
+        self.widget.compact_bar.pin_button.invoke()
+        self.assertFalse(self.store.get("compact_pinned"))
+        self.assertFalse(self.widget.compact_bar.pin_button.active)
+        self.widget.compact_bar.pin_button.invoke()
+        self.assertTrue(self.store.get("compact_pinned"))
+        self.assertTrue(self.widget.compact_bar.pin_button.active)
+
+    def test_compact_choice_survives_a_restart(self):
+        self.widget.enter_compact()
+        self.pump(5)
+        self.widget._on_close()
+        reopened = TimesheetWidget(Store(self.store.path))
+        self.addCleanup(self._destroy, reopened)
+        reopened.update()
+        self.assertTrue(reopened.compact_mode)
+
     def test_entry_list_shows_totals_and_export_state(self):
         start = now_local().replace(hour=8, minute=0, second=0, microsecond=0)
         self.store.add_entry(TimeEntry(start=start, end=start + timedelta(minutes=45),
