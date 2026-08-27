@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tally"
+version = "0.1.0"
+description = "Windows timesheet assistant: reconstructs your billable day from Outlook 365 and local app activity, then writes time entries back to your Outlook calendar."
+requires-python = ">=3.10"
+dependencies = [
+    "msal>=1.28",
+    "requests>=2.31",
+    "PyYAML>=6.0",
+    "platformdirs>=4.2",
+]
+
+[project.optional-dependencies]
+gui = ["PySide6>=6.6"]
+windows = ["pywin32>=306", "uiautomation>=2.0.18"]
+llm = ["anthropic>=0.40"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+tally = "tally.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["tally*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+# Local runtime state - never commit these
+tally.db
+config.yaml
+rules.yaml
+msal_cache.bin
+*.log

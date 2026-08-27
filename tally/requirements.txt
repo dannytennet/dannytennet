@@ -1,0 +1,15 @@
+# Core (all platforms)
+msal>=1.28
+requests>=2.31
+PyYAML>=6.0
+platformdirs>=4.2
+
+# Desktop UI
+PySide6>=6.6
+
+# Windows activity tracking + local Outlook backend
+pywin32>=306; sys_platform == "win32"
+uiautomation>=2.0.18; sys_platform == "win32"
+
+# Optional: LLM-written narratives
+# anthropic>=0.40
