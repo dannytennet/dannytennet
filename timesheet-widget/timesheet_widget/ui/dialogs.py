@@ -1,10 +1,10 @@
-"""Manual entry, task management and settings dialogs."""
+"""Sheets: manual entry, task management and settings."""
 
 from __future__ import annotations
 
 import tkinter as tk
 from datetime import timedelta
-from tkinter import messagebox, ttk
+from tkinter import messagebox
 from typing import Callable, Optional
 
 from ..models import Task, TimeEntry
@@ -17,25 +17,43 @@ from ..util import (
     parse_duration_input,
 )
 from . import theme
+from .widgets import Card, PillButton, Select, Separator, Switch, TextField, ellipsize
 
 
-class ModalDialog(tk.Toplevel):
-    """Shared plumbing: dark background, modal grab, escape to close, centring."""
+class Sheet(tk.Toplevel):
+    """A modal panel: title, content, and a footer of actions."""
 
-    def __init__(self, master, title: str) -> None:
+    def __init__(self, master, title: str, subtitle: str = "") -> None:
         super().__init__(master)
+        self.palette = theme.palette
         self.title(title)
-        self.configure(bg=theme.BG)
+        self.configure(bg=self.palette.canvas)
         self.resizable(False, False)
         self.transient(master)
         self.bind("<Escape>", lambda _event: self.close())
         self.protocol("WM_DELETE_WINDOW", self.close)
 
+        self.container = tk.Frame(self, bg=self.palette.canvas)
+        self.container.pack(fill="both", expand=True, padx=theme.SPACE_L, pady=theme.SPACE_L)
+
+        heading = tk.Frame(self.container, bg=self.palette.canvas)
+        heading.pack(fill="x", pady=(0, theme.SPACE_M))
+        tk.Label(heading, text=title, font=theme.font("title"), bg=self.palette.canvas,
+                 fg=self.palette.text).pack(anchor="w")
+        if subtitle:
+            tk.Label(heading, text=subtitle, font=theme.font("caption"), bg=self.palette.canvas,
+                     fg=self.palette.text_secondary, justify="left").pack(anchor="w", pady=(3, 0))
+
+        self.content = tk.Frame(self.container, bg=self.palette.canvas)
+        self.content.pack(fill="both", expand=True)
+        self.footer = tk.Frame(self.container, bg=self.palette.canvas)
+        self.footer.pack(fill="x", pady=(theme.SPACE_L, 0))
+
     def show(self, master) -> None:
         self.update_idletasks()
         try:
             x = master.winfo_rootx() + (master.winfo_width() - self.winfo_width()) // 2
-            y = master.winfo_rooty() + 40
+            y = master.winfo_rooty() + 48
             self.geometry(f"+{max(0, x)}+{max(0, y)}")
         except tk.TclError:  # pragma: no cover - window manager dependent
             pass
@@ -49,7 +67,14 @@ class ModalDialog(tk.Toplevel):
         self.destroy()
 
 
-class ManualEntryDialog(ModalDialog):
+def field_label(parent, text: str, background: str, pady: tuple[int, int] = (0, 4)) -> tk.Label:
+    label = tk.Label(parent, text=text, font=theme.font("caption"), bg=background,
+                     fg=theme.palette.text_secondary)
+    label.pack(anchor="w", pady=pady)
+    return label
+
+
+class ManualEntryDialog(Sheet):
     """Type a timesheet entry by hand (or edit one you already logged)."""
 
     def __init__(
@@ -59,16 +84,16 @@ class ManualEntryDialog(ModalDialog):
         on_saved: Callable[[TimeEntry, bool], None],
         entry: Optional[TimeEntry] = None,
     ) -> None:
-        super().__init__(master, "Edit entry" if entry else "Add timesheet entry")
+        super().__init__(master, "Edit entry" if entry else "Add entry")
         self.store = store
         self.on_saved = on_saved
         self.entry = entry
 
         reference = entry.start if entry else now_local()
-        default_end = entry.end if entry else now_local()
         default_start = entry.start if entry else (now_local() - timedelta(hours=1))
+        default_end = entry.end if entry else now_local()
 
-        self.task_var = tk.StringVar()
+        self.task_var = tk.StringVar(value=self._initial_task_label())
         self.description_var = tk.StringVar(value=entry.description if entry else "")
         self.date_var = tk.StringVar(value=reference.strftime("%Y-%m-%d"))
         self.start_var = tk.StringVar(value=default_start.strftime("%H:%M"))
@@ -77,72 +102,85 @@ class ManualEntryDialog(ModalDialog):
         self.summary_var = tk.StringVar(value="")
 
         self._build()
-        self._task_choices()
-        if entry and entry.task_id:
-            task = store.task_by_id(entry.task_id)
-            if task:
-                self.task_var.set(task.label)
-        elif entry:
-            self.task_var.set(entry.task_name)
         if entry:
             self.notes_text.insert("1.0", entry.notes)
         self._recalculate()
         self.show(master)
 
+    def _initial_task_label(self) -> str:
+        if not self.entry:
+            return ""
+        task = self.store.task_by_id(self.entry.task_id)
+        return task.label if task else self.entry.task_name
+
     def _build(self) -> None:
-        frame = ttk.Frame(self, padding=16)
-        frame.pack(fill="both", expand=True)
-        frame.columnconfigure(0, weight=1)
+        card = Card(self.content, padding=theme.SPACE_L)
+        card.pack(fill="x")
+        body = card.body
+        surface = self.palette.surface
 
-        ttk.Label(frame, text="Task").grid(row=0, column=0, sticky="w")
-        self.task_combo = ttk.Combobox(frame, textvariable=self.task_var, width=40)
-        self.task_combo.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(2, 10))
+        field_label(body, "TASK", surface)
+        picker = tk.Frame(body, bg=surface)
+        picker.pack(fill="x")
+        self.task_field = TextField(picker, textvariable=self.task_var, background=surface,
+                                    width=28, placeholder="Pick a task or type a new one")
+        self.task_field.pack(side="left", fill="x", expand=True)
+        tasks = [t.label for t in self.store.active_tasks()]
+        if tasks:
+            PillButton(picker, text="▾", command=self._show_task_menu, height=34, width=38,
+                       background=surface).pack(side="left", padx=(6, 0))
 
-        ttk.Label(frame, text="What did you do? (optional)").grid(row=2, column=0, sticky="w")
-        ttk.Entry(frame, textvariable=self.description_var, width=40).grid(
-            row=3, column=0, columnspan=3, sticky="ew", pady=(2, 10)
-        )
+        field_label(body, "WHAT DID YOU DO? (OPTIONAL)", surface, pady=(theme.SPACE_M, 4))
+        TextField(body, textvariable=self.description_var, background=surface,
+                  placeholder="Shown as the calendar subject").pack(fill="x")
 
-        grid = ttk.Frame(frame)
-        grid.grid(row=4, column=0, columnspan=3, sticky="ew")
+        times = tk.Frame(body, bg=surface)
+        times.pack(fill="x", pady=(theme.SPACE_M, 0))
         for index, (label, var, width) in enumerate(
-            (("Date", self.date_var, 12), ("Start", self.start_var, 8), ("End", self.end_var, 8))
+            (("DATE", self.date_var, 12), ("FROM", self.start_var, 8),
+             ("TO", self.end_var, 8), ("OR LENGTH", self.duration_var, 9))
         ):
-            ttk.Label(grid, text=label).grid(row=0, column=index, sticky="w")
-            field = ttk.Entry(grid, textvariable=var, width=width)
-            field.grid(row=1, column=index, sticky="ew", padx=(0, 8))
-            field.bind("<KeyRelease>", lambda _event: self._recalculate())
-        ttk.Label(grid, text="or duration").grid(row=0, column=3, sticky="w")
-        duration_entry = ttk.Entry(grid, textvariable=self.duration_var, width=10)
-        duration_entry.grid(row=1, column=3, sticky="ew")
-        duration_entry.bind("<KeyRelease>", lambda _event: self._duration_changed())
+            column = tk.Frame(times, bg=surface)
+            column.pack(side="left", fill="x", expand=index == 0, padx=(0, 8))
+            field_label(column, label, surface)
+            field = TextField(column, textvariable=var, background=surface, width=width)
+            field.pack(fill="x")
+            if var is self.duration_var:
+                field.bind_keys("<KeyRelease>", lambda _e: self._duration_changed())
+            else:
+                field.bind_keys("<KeyRelease>", lambda _e: self._recalculate())
 
-        ttk.Label(frame, textvariable=self.summary_var, style="Muted.TLabel").grid(
-            row=5, column=0, columnspan=3, sticky="w", pady=(8, 0)
-        )
+        tk.Label(body, textvariable=self.summary_var, font=theme.font("caption"), bg=surface,
+                 fg=self.palette.text_secondary).pack(anchor="w", pady=(theme.SPACE_S, 0))
 
-        ttk.Label(frame, text="Notes").grid(row=6, column=0, sticky="w", pady=(10, 2))
+        field_label(body, "NOTES", surface, pady=(theme.SPACE_M, 4))
         self.notes_text = tk.Text(
-            frame, height=3, width=40, bg=theme.CARD_ALT, fg=theme.FG, insertbackground=theme.FG,
-            relief="flat", highlightthickness=1, highlightbackground=theme.BORDER, wrap="word",
-            padx=6, pady=6, font=theme.body_font(),
+            body, height=3, width=40, bg=self.palette.fill, fg=self.palette.text,
+            insertbackground=self.palette.text, relief="flat", highlightthickness=0, wrap="word",
+            padx=10, pady=8, font=theme.font("body"),
         )
-        self.notes_text.grid(row=7, column=0, columnspan=3, sticky="ew")
+        self.notes_text.pack(fill="x")
 
-        buttons = ttk.Frame(frame)
-        buttons.grid(row=8, column=0, columnspan=3, sticky="e", pady=(14, 0))
-        ttk.Button(buttons, text="Cancel", command=self.close).pack(side="left", padx=(0, 8))
-        ttk.Button(buttons, text="Save", command=lambda: self._save(False)).pack(side="left",
-                                                                                padx=(0, 8))
-        ttk.Button(buttons, text="Save & send to Outlook", style="Accent.TButton",
-                   command=lambda: self._save(True)).pack(side="left")
+        PillButton(self.footer, text="Save & send to Outlook", variant="primary", height=34,
+                   command=lambda: self._save(True)).pack(side="right")
+        PillButton(self.footer, text="Save", height=34,
+                   command=lambda: self._save(False)).pack(side="right", padx=(0, theme.SPACE_S))
+        PillButton(self.footer, text="Cancel", variant="plain", height=34,
+                   command=self.close).pack(side="left")
 
-    def _task_choices(self) -> None:
-        self.task_combo["values"] = [t.label for t in self.store.active_tasks()]
+    def _show_task_menu(self) -> None:
+        menu = tk.Menu(self, tearoff=0)
+        for task in self.store.active_tasks():
+            menu.add_command(label=task.label,
+                             command=lambda value=task.label: self.task_field.set(value))
+        try:
+            menu.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
+        finally:
+            menu.grab_release()
 
     # ------------------------------------------------------------- helpers
     def _duration_changed(self) -> None:
-        """Typing a duration moves the end time relative to the start."""
+        """Typing a length moves the end time relative to the start."""
         text = self.duration_var.get().strip()
         if not text:
             self._recalculate()
@@ -156,7 +194,7 @@ class ManualEntryDialog(ModalDialog):
             return
         end = start + length
         self.end_var.set(end.strftime("%H:%M"))
-        self.summary_var.set(f"{start:%H:%M} - {end:%H:%M}  ({format_hm(length)})")
+        self.summary_var.set(f"{start:%H:%M} – {end:%H:%M}  ·  {format_hm(length)}")
 
     def _recalculate(self) -> None:
         try:
@@ -164,7 +202,8 @@ class ManualEntryDialog(ModalDialog):
         except ValueError as exc:
             self.summary_var.set(str(exc))
             return
-        self.summary_var.set(f"{start:%a %d %b %H:%M} - {end:%H:%M}  ({format_hm(end - start)})")
+        self.summary_var.set(f"{start:%a %d %b}  ·  {start:%H:%M} – {end:%H:%M}  ·  "
+                             f"{format_hm(end - start)}")
 
     def _times(self):
         date = parse_date_input(self.date_var.get())
@@ -176,7 +215,7 @@ class ManualEntryDialog(ModalDialog):
 
     def _resolve_task(self) -> tuple[str, str]:
         """Match the typed text to a task, creating one if it is new."""
-        text = self.task_var.get().strip()
+        text = self.task_field.get().strip()
         if not text:
             return "", ""
         for task in self.store.tasks:
@@ -214,87 +253,119 @@ class ManualEntryDialog(ModalDialog):
         self.on_saved(entry, export)
 
 
-class TasksDialog(ModalDialog):
-    """Add, rename and remove the tasks that appear in the timer dropdown."""
+class TasksDialog(Sheet):
+    """Add, rename and remove the tasks behind the timer's picker."""
 
     def __init__(self, master, store: Store, on_change: Callable[[], None]) -> None:
-        super().__init__(master, "Tasks")
+        super().__init__(master, "Tasks", "Saved tasks appear in the timer's picker.")
         self.store = store
         self.on_change = on_change
+        self.selected_id: Optional[str] = None
 
         self.name_var = tk.StringVar()
         self.project_var = tk.StringVar()
         self.categories_var = tk.StringVar()
 
-        frame = ttk.Frame(self, padding=16)
-        frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text="Your tasks", style="Heading.TLabel").grid(row=0, column=0,
-                                                                        columnspan=4, sticky="w")
+        list_card = Card(self.content, padding=0)
+        list_card.pack(fill="x")
+        list_card.stretch_body()
+        self.list_canvas = tk.Canvas(list_card.body, height=190, highlightthickness=0, bd=0,
+                                     bg=self.palette.surface)
+        self.list_canvas.pack(fill="both", expand=True, pady=theme.SPACE_S)
+        self.list_canvas.bind("<Button-1>", self._on_click)
+        self.list_canvas.bind("<Configure>", lambda _e: self._reload())
 
-        self.tree = ttk.Treeview(frame, columns=("project", "categories"), show="tree headings",
-                                 height=9, selectmode="browse")
-        self.tree.heading("#0", text="Task")
-        self.tree.heading("project", text="Project")
-        self.tree.heading("categories", text="Outlook categories")
-        self.tree.column("#0", width=170)
-        self.tree.column("project", width=110)
-        self.tree.column("categories", width=130)
-        self.tree.grid(row=1, column=0, columnspan=4, sticky="nsew", pady=(10, 10))
-        self.tree.bind("<<TreeviewSelect>>", lambda _event: self._selected())
+        form = Card(self.content, padding=theme.SPACE_L)
+        form.pack(fill="x", pady=(theme.SPACE_M, 0))
+        form.stretch_body()
+        surface = self.palette.surface
+        row = tk.Frame(form.body, bg=surface)
+        row.pack(fill="x")
+        for label, var, expand in (("TASK NAME", self.name_var, True),
+                                   ("PROJECT", self.project_var, False),
+                                   ("OUTLOOK CATEGORIES", self.categories_var, False)):
+            column = tk.Frame(row, bg=surface)
+            column.pack(side="left", fill="x", expand=expand, padx=(0, 8))
+            field_label(column, label, surface)
+            TextField(column, textvariable=var, background=surface,
+                      width=16 if not expand else 18).pack(fill="x")
 
-        ttk.Label(frame, text="Task name").grid(row=2, column=0, sticky="w")
-        ttk.Label(frame, text="Project").grid(row=2, column=1, sticky="w")
-        ttk.Label(frame, text="Categories").grid(row=2, column=2, sticky="w")
-        ttk.Entry(frame, textvariable=self.name_var, width=22).grid(row=3, column=0, sticky="ew",
-                                                                   padx=(0, 8))
-        ttk.Entry(frame, textvariable=self.project_var, width=16).grid(row=3, column=1, sticky="ew",
-                                                                      padx=(0, 8))
-        ttk.Entry(frame, textvariable=self.categories_var, width=16).grid(row=3, column=2,
-                                                                         sticky="ew", padx=(0, 8))
-        ttk.Button(frame, text="Add / update", style="Accent.TButton",
-                   command=self._add_or_update).grid(row=3, column=3, sticky="ew")
+        buttons = tk.Frame(form.body, bg=surface)
+        buttons.pack(fill="x", pady=(theme.SPACE_M, 0))
+        self.save_button = PillButton(buttons, text="Add task", variant="primary", height=32,
+                                      command=self._add_or_update, background=surface)
+        self.save_button.pack(side="left")
+        PillButton(buttons, text="Clear", variant="plain", height=32, command=self._clear,
+                   background=surface).pack(side="left", padx=(theme.SPACE_S, 0))
+        self.remove_button = PillButton(buttons, text="Remove", height=32, command=self._remove,
+                                        background=surface)
+        self.remove_button.pack(side="right")
+        self.remove_button.configure(state="disabled")
 
-        buttons = ttk.Frame(frame)
-        buttons.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(12, 0))
-        ttk.Button(buttons, text="Remove selected", command=self._remove).pack(side="left")
-        ttk.Button(buttons, text="Clear form", command=self._clear).pack(side="left", padx=8)
-        ttk.Button(buttons, text="Done", command=self.close).pack(side="right")
-
-        frame.columnconfigure(0, weight=1)
-        frame.rowconfigure(1, weight=1)
+        PillButton(self.footer, text="Done", variant="primary", height=34,
+                   command=self.close).pack(side="right")
         self._reload()
         self.show(master)
 
+    # ---------------------------------------------------------------- list
     def _reload(self) -> None:
-        self.tree.delete(*self.tree.get_children())
-        for task in self.store.active_tasks():
-            self.tree.insert("", "end", iid=task.id, text=task.name,
-                             values=(task.project, task.categories))
-
-    def _selected(self) -> None:
-        selection = self.tree.selection()
-        if not selection:
+        canvas = self.list_canvas
+        canvas.delete("all")
+        width = canvas.winfo_width()
+        if width <= 1:
             return
-        task = self.store.task_by_id(selection[0])
-        if task:
+        tasks = self.store.active_tasks()
+        if not tasks:
+            canvas.create_text(width / 2, 40, text="No tasks yet", font=theme.font("body"),
+                               fill=self.palette.text_tertiary)
+            return
+        for index, task in enumerate(tasks):
+            top = index * 38
+            if task.id == self.selected_id:
+                canvas.create_rectangle(0, top, width, top + 38, fill=self.palette.accent_soft,
+                                        outline="")
+            elif index:
+                canvas.create_line(16, top, width - 16, top, fill=self.palette.separator)
+            canvas.create_text(16, top + 19, anchor="w",
+                               text=ellipsize(task.name, theme.font("body"), width * 0.45),
+                               font=theme.font("body"), fill=self.palette.text)
+            detail = " · ".join(part for part in (task.project, task.categories) if part)
+            canvas.create_text(width - 16, top + 19, anchor="e",
+                               text=ellipsize(detail, theme.font("caption"), width * 0.45),
+                               font=theme.font("caption"), fill=self.palette.text_secondary)
+        canvas.configure(scrollregion=(0, 0, width, len(tasks) * 38))
+
+    def _on_click(self, event) -> None:
+        tasks = self.store.active_tasks()
+        index = int(self.list_canvas.canvasy(event.y) // 38)
+        if 0 <= index < len(tasks):
+            task = tasks[index]
+            self.selected_id = task.id
             self.name_var.set(task.name)
             self.project_var.set(task.project)
             self.categories_var.set(task.categories)
+            self.save_button.configure(text="Save changes")
+            self.remove_button.configure(state="normal")
+        else:
+            self._clear()
+        self._reload()
 
     def _clear(self) -> None:
+        self.selected_id = None
         self.name_var.set("")
         self.project_var.set("")
         self.categories_var.set("")
-        self.tree.selection_remove(self.tree.selection())
+        self.save_button.configure(text="Add task")
+        self.remove_button.configure(state="disabled")
+        self._reload()
 
     def _add_or_update(self) -> None:
         name = self.name_var.get().strip()
         if not name:
             messagebox.showwarning("Name needed", "Give the task a name.", parent=self)
             return
-        selection = self.tree.selection()
-        if selection:
-            task = self.store.task_by_id(selection[0])
+        if self.selected_id:
+            task = self.store.task_by_id(self.selected_id)
             if task:
                 task.name = name
                 task.project = self.project_var.get().strip()
@@ -306,110 +377,110 @@ class TasksDialog(ModalDialog):
                      categories=self.categories_var.get().strip())
             )
         self._clear()
-        self._reload()
         self.on_change()
 
     def _remove(self) -> None:
-        selection = self.tree.selection()
-        if not selection:
-            return
-        task = self.store.task_by_id(selection[0])
+        task = self.store.task_by_id(self.selected_id or "")
         if task and messagebox.askyesno("Remove task", f"Remove '{task.label}'?", parent=self):
             self.store.remove_task(task.id)
             self._clear()
-            self._reload()
             self.on_change()
 
 
-class SettingsDialog(ModalDialog):
-    """Defaults for exporting, rounding and how the widget behaves."""
+class SettingsDialog(Sheet):
+    """Grouped settings: where entries go, how they are rounded, how it looks."""
 
-    BACKEND_LABELS = [
-        ("Choose automatically", "auto"),
-        ("Outlook desktop (Windows)", "outlook_com"),
-        ("Outlook / Microsoft 365 (online)", "graph"),
-        ("Outlook via .ics file", "ics"),
-    ]
+    BACKENDS = [("Choose automatically", "auto"),
+                ("Outlook desktop (Windows)", "outlook_com"),
+                ("Microsoft 365 (online)", "graph"),
+                ("Calendar file (.ics)", "ics")]
     ROUNDING = [("Exact minutes", 1), ("5 minutes", 5), ("6 minutes (0.1h)", 6),
                 ("10 minutes", 10), ("15 minutes", 15), ("30 minutes", 30)]
+    APPEARANCE = [("Match system", "system"), ("Light", "light"), ("Dark", "dark")]
 
-    def __init__(self, master, store: Store, on_change: Callable[[], None]) -> None:
+    def __init__(self, master, store: Store, on_change: Callable[..., None]) -> None:
         super().__init__(master, "Settings")
         self.store = store
         self.on_change = on_change
+        self._appearance_before = store.get("appearance", "system")
 
-        backend_lookup = {value: label for label, value in self.BACKEND_LABELS}
-        rounding_lookup = {value: label for label, value in self.ROUNDING}
-        self.backend_var = tk.StringVar(
-            value=backend_lookup.get(store.get("export_backend"), "Choose automatically")
-        )
-        self.rounding_var = tk.StringVar(
-            value=rounding_lookup.get(store.get("round_to_minutes"), "15 minutes")
-        )
+        self.backend_var = tk.StringVar(value=self._label(self.BACKENDS,
+                                                          store.get("export_backend")))
+        self.rounding_var = tk.StringVar(value=self._label(self.ROUNDING,
+                                                           store.get("round_to_minutes")))
+        self.appearance_var = tk.StringVar(value=self._label(self.APPEARANCE,
+                                                             store.get("appearance", "system")))
         self.prompt_var = tk.BooleanVar(value=bool(store.get("prompt_export_after_stop")))
         self.open_ics_var = tk.BooleanVar(value=bool(store.get("open_ics_after_export")))
         self.on_top_var = tk.BooleanVar(value=bool(store.get("always_on_top")))
         self.client_id_var = tk.StringVar(value=store.get("graph_client_id", ""))
         self.tenant_var = tk.StringVar(value=store.get("graph_tenant", "common"))
 
-        frame = ttk.Frame(self, padding=16)
-        frame.pack(fill="both", expand=True)
-        frame.columnconfigure(0, weight=1)
-
-        ttk.Label(frame, text="Outlook connection").grid(row=0, column=0, sticky="w")
-        ttk.Combobox(frame, textvariable=self.backend_var, state="readonly", width=38,
-                     values=[label for label, _ in self.BACKEND_LABELS]).grid(
-            row=1, column=0, sticky="ew", pady=(2, 4)
-        )
-        ttk.Label(
-            frame,
-            text=("Automatic uses Outlook desktop when it is available, then Microsoft 365, "
-                  "then a calendar file."),
-            style="Muted.TLabel", wraplength=380, justify="left",
-        ).grid(row=2, column=0, sticky="w", pady=(0, 12))
-
-        ttk.Label(frame, text="Round entry times to").grid(row=3, column=0, sticky="w")
-        ttk.Combobox(frame, textvariable=self.rounding_var, state="readonly", width=38,
-                     values=[label for label, _ in self.ROUNDING]).grid(row=4, column=0,
-                                                                       sticky="ew", pady=(2, 12))
-
-        ttk.Checkbutton(frame, text="Ask to send to Outlook when I stop the timer",
-                        variable=self.prompt_var).grid(row=5, column=0, sticky="w")
-        ttk.Checkbutton(frame, text="Open the calendar file in Outlook after saving it",
-                        variable=self.open_ics_var).grid(row=6, column=0, sticky="w", pady=(4, 0))
-        ttk.Checkbutton(frame, text="Keep the widget on top of other windows",
-                        variable=self.on_top_var).grid(row=7, column=0, sticky="w", pady=(4, 12))
-
-        ttk.Separator(frame, orient="horizontal").grid(row=8, column=0, sticky="ew", pady=(0, 12))
-        ttk.Label(frame, text="Microsoft 365 sign-in (only for the online connection)").grid(
-            row=9, column=0, sticky="w"
-        )
-        ttk.Label(
-            frame,
-            text=("You sign in through your browser the first time you export; the widget "
-                  "keeps no password."),
-            style="Muted.TLabel", wraplength=380, justify="left",
-        ).grid(row=10, column=0, sticky="w", pady=(2, 0))
-        ttk.Label(frame, text="Application (client) id").grid(row=11, column=0, sticky="w",
-                                                              pady=(10, 2))
-        ttk.Entry(frame, textvariable=self.client_id_var, width=44).grid(row=12, column=0,
-                                                                        sticky="ew")
-        ttk.Label(frame, text="Tenant (common, organizations, or your tenant id)").grid(
-            row=13, column=0, sticky="w", pady=(8, 2)
-        )
-        ttk.Entry(frame, textvariable=self.tenant_var, width=44).grid(row=14, column=0, sticky="ew")
-        ttk.Label(frame, text="See the README for the one-off app registration steps.",
-                  style="Muted.TLabel").grid(row=15, column=0, sticky="w", pady=(6, 0))
-
-        buttons = ttk.Frame(frame)
-        buttons.grid(row=16, column=0, sticky="e", pady=(16, 0))
-        ttk.Button(buttons, text="Sign out of Microsoft 365",
-                   command=self._sign_out).pack(side="left", padx=(0, 8))
-        ttk.Button(buttons, text="Cancel", command=self.close).pack(side="left", padx=(0, 8))
-        ttk.Button(buttons, text="Save", style="Accent.TButton", command=self._save).pack(
-            side="left"
-        )
+        self._build()
         self.show(master)
+
+    @staticmethod
+    def _label(pairs, value) -> str:
+        return next((label for label, item in pairs if item == value), pairs[0][0])
+
+    def _build(self) -> None:
+        surface = self.palette.surface
+
+        calendar_card = Card(self.content, padding=theme.SPACE_L)
+        calendar_card.pack(fill="x")
+        calendar_card.stretch_body()
+        body = calendar_card.body
+        field_label(body, "SEND ENTRIES TO", surface)
+        Select(body, values=[label for label, _ in self.BACKENDS], variable=self.backend_var,
+               background=surface).pack(fill="x")
+        tk.Label(body, text=("Automatic prefers Outlook desktop, then Microsoft 365, then a "
+                             "calendar file."),
+                 font=theme.font("caption"), bg=surface, fg=self.palette.text_tertiary,
+                 wraplength=330, justify="left").pack(anchor="w", pady=(6, 0))
+
+        field_label(body, "ROUND ENTRY TIMES TO", surface, pady=(theme.SPACE_M, 4))
+        Select(body, values=[label for label, _ in self.ROUNDING], variable=self.rounding_var,
+               background=surface).pack(fill="x")
+
+        Separator(body, background=surface).pack(fill="x", pady=theme.SPACE_M)
+        self._switch_row(body, "Ask to send to Outlook when I stop the timer", self.prompt_var)
+        self._switch_row(body, "Open the calendar file after saving it", self.open_ics_var)
+        self._switch_row(body, "Keep the widget on top of other windows", self.on_top_var)
+
+        appearance_card = Card(self.content, padding=theme.SPACE_L)
+        appearance_card.pack(fill="x", pady=(theme.SPACE_M, 0))
+        appearance_card.stretch_body()
+        field_label(appearance_card.body, "APPEARANCE", surface)
+        Select(appearance_card.body, values=[label for label, _ in self.APPEARANCE],
+               variable=self.appearance_var, background=surface).pack(fill="x")
+
+        account_card = Card(self.content, padding=theme.SPACE_L)
+        account_card.pack(fill="x", pady=(theme.SPACE_M, 0))
+        account_card.stretch_body()
+        body = account_card.body
+        field_label(body, "MICROSOFT 365 SIGN-IN", surface)
+        tk.Label(body, text=("Only needed for the online connection. You sign in through your "
+                             "browser the first time you export; no password is stored."),
+                 font=theme.font("caption"), bg=surface, fg=self.palette.text_tertiary,
+                 wraplength=330, justify="left").pack(anchor="w")
+        field_label(body, "APPLICATION (CLIENT) ID", surface, pady=(theme.SPACE_M, 4))
+        TextField(body, textvariable=self.client_id_var, background=surface).pack(fill="x")
+        field_label(body, "TENANT", surface, pady=(theme.SPACE_M, 4))
+        TextField(body, textvariable=self.tenant_var, background=surface).pack(fill="x")
+        PillButton(body, text="Sign out of Microsoft 365", height=30, command=self._sign_out,
+                   background=surface).pack(anchor="w", pady=(theme.SPACE_M, 0))
+
+        PillButton(self.footer, text="Save", variant="primary", height=34,
+                   command=self._save).pack(side="right")
+        PillButton(self.footer, text="Cancel", variant="plain", height=34,
+                   command=self.close).pack(side="right", padx=(0, theme.SPACE_S))
+
+    def _switch_row(self, parent, text: str, variable: tk.BooleanVar) -> None:
+        row = tk.Frame(parent, bg=self.palette.surface)
+        row.pack(fill="x", pady=5)
+        tk.Label(row, text=text, font=theme.font("body"), bg=self.palette.surface,
+                 fg=self.palette.text, anchor="w", wraplength=250, justify="left").pack(side="left")
+        Switch(row, variable=variable, background=self.palette.surface).pack(side="right")
 
     def _sign_out(self) -> None:
         from ..exporters.graph import TokenCache
@@ -419,12 +490,12 @@ class SettingsDialog(ModalDialog):
                             parent=self)
 
     def _save(self) -> None:
-        backend = dict(self.BACKEND_LABELS).get(self.backend_var.get(), "auto")
-        rounding = dict(self.ROUNDING).get(self.rounding_var.get(), 15)
+        appearance = dict(self.APPEARANCE)[self.appearance_var.get()]
         self.store.update_settings(
             {
-                "export_backend": backend,
-                "round_to_minutes": rounding,
+                "export_backend": dict(self.BACKENDS)[self.backend_var.get()],
+                "round_to_minutes": dict(self.ROUNDING)[self.rounding_var.get()],
+                "appearance": appearance,
                 "prompt_export_after_stop": self.prompt_var.get(),
                 "open_ics_after_export": self.open_ics_var.get(),
                 "always_on_top": self.on_top_var.get(),
@@ -433,4 +504,4 @@ class SettingsDialog(ModalDialog):
             }
         )
         self.close()
-        self.on_change()
+        self.on_change(appearance != self._appearance_before)

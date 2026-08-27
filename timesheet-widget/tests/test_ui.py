@@ -214,11 +214,14 @@ class WidgetTests(unittest.TestCase):
         self.store.add_entry(TimeEntry(start=start, end=start + timedelta(minutes=45),
                                        task_name="Deep work"))
         self.widget.refresh_entries()
-        rows = self.widget.tree.get_children()
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(self.widget.tree.set(rows[0], "length"), "45m")
-        self.assertEqual(self.widget.tree.set(rows[0], "calendar"), "-")
+        self.assertEqual(self.widget.entry_list.row_count, 1)
+        entry = self.widget.entry_list.entries[0]
+        self.assertEqual(entry.task_name, "Deep work")
+        self.assertFalse(entry.exported)
         self.assertIn("Today 45m", self.widget.totals_var.get())
+        # The newest entry is auto-selected so the action buttons are live.
+        self.assertEqual(self.widget.entry_list.selected_id, entry.id)
+        self.assertEqual(self.widget.export_button.cget("state"), "normal")
 
 
 if __name__ == "__main__":

@@ -121,6 +121,13 @@ for pasting into a timesheet or expenses claim.
 
 Shortcuts: `Ctrl+N` adds a manual entry, `Ctrl+Enter` starts or stops the timer.
 
+## How it looks
+
+A light-grey canvas with white rounded cards, one accent colour, hairline separators and
+system-style controls (pill buttons, toggles, pop-up menus), drawn to follow Apple's design
+conventions. **Settings → Appearance** switches between light, dark, or following the
+system. On Windows the type falls back from SF Pro to Segoe UI Variable automatically.
+
 ## Making it feel like an app
 
 **Windows** - right-click `run.bat` → **Send to** → **Desktop (create shortcut)**. To start

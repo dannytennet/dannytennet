@@ -1,11 +1,11 @@
-"""The widget itself: a small always-on-top window with a timer and entry list."""
+"""The widget: a compact window with a timer card and the day's entries."""
 
 from __future__ import annotations
 
 import csv
 import queue
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox
 from typing import Optional
 
 from .. import APP_NAME, __version__
@@ -15,7 +15,9 @@ from ..storage import Store, csv_rows
 from ..util import format_duration, format_hm, now_local, round_entry_times
 from . import theme
 from .dialogs import ManualEntryDialog, SettingsDialog, TasksDialog
+from .entry_list import EntryList
 from .export_dialog import ExportDialog, SignInNotice
+from .widgets import Card, IconButton, PillButton, TextField
 
 MIN_ENTRY_SECONDS = 30
 
@@ -25,8 +27,8 @@ class TimesheetWidget(tk.Tk):
         super().__init__()
         self.store = store or Store()
         self.title(APP_NAME)
-        self.minsize(460, 560)
-        self.fonts = theme.apply(self)
+        self.minsize(400, 560)
+        self.palette = theme.use(self, self.store.get("appearance", "system"))
         self.exporters = build_exporters(self.store.settings, self._sign_in_started)
 
         self._tick_job: Optional[str] = None
@@ -34,11 +36,11 @@ class TimesheetWidget(tk.Tk):
         # only be touched from this one, so the notice comes across a queue.
         self._sign_in_urls: "queue.Queue[str]" = queue.Queue()
         self._sign_in_notice: Optional[SignInNotice] = None
+
         self.clock_var = tk.StringVar(value="0:00:00")
-        self.status_var = tk.StringVar(value="Ready")
+        self.status_var = tk.StringVar(value="Ready when you are")
         self.totals_var = tk.StringVar(value="")
         self.task_var = tk.StringVar()
-        self.description_var = tk.StringVar()
 
         self._build()
         self._restore_geometry()
@@ -54,114 +56,152 @@ class TimesheetWidget(tk.Tk):
 
     # -------------------------------------------------------------- layout
     def _build(self) -> None:
-        root = ttk.Frame(self, padding=(14, 12))
-        root.pack(fill="both", expand=True)
-        root.columnconfigure(0, weight=1)
-        root.rowconfigure(4, weight=1)
+        palette = self.palette
+        self.root_frame = tk.Frame(self, bg=palette.canvas)
+        self.root_frame.pack(fill="both", expand=True, padx=theme.SPACE_L,
+                             pady=(theme.SPACE_M, theme.SPACE_L))
 
-        header = ttk.Frame(root)
-        header.grid(row=0, column=0, sticky="ew")
-        header.columnconfigure(0, weight=1)
-        ttk.Label(header, text=APP_NAME, style="Heading.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Button(header, text="Tasks", style="Link.TButton", command=self.manage_tasks).grid(
-            row=0, column=1, padx=(6, 0)
+        self._build_header(self.root_frame)
+        self._build_timer_card(self.root_frame)
+        self._build_entries(self.root_frame)
+        self._build_footer(self.root_frame)
+
+    def _build_header(self, parent) -> None:
+        header = tk.Frame(parent, bg=self.palette.canvas)
+        header.pack(fill="x", pady=(0, theme.SPACE_M))
+        tk.Label(header, text=APP_NAME, font=theme.font("title"), bg=self.palette.canvas,
+                 fg=self.palette.text).pack(side="left")
+        IconButton(header, "⚙", command=self.open_settings).pack(side="right")
+        self.menu_button = IconButton(header, "•••", command=self._show_overflow_menu)
+        self.menu_button.pack(side="right", padx=(0, 2))
+
+    def _build_timer_card(self, parent) -> None:
+        card = Card(parent, padding=theme.SPACE_L)
+        card.pack(fill="x")
+        card.stretch_body()
+        body = card.body
+        surface = self.palette.surface
+
+        tk.Label(body, text="CURRENT TASK", font=theme.font("caption_bold"), bg=surface,
+                 fg=self.palette.text_tertiary).pack(anchor="w")
+
+        picker = tk.Frame(body, bg=surface)
+        picker.pack(fill="x", pady=(6, theme.SPACE_M))
+        self.task_field = TextField(picker, textvariable=self.task_var, background=surface,
+                                    placeholder="What are you working on?")
+        self.task_field.pack(side="left", fill="x", expand=True)
+        self.task_menu_button = IconButton(picker, "▾", command=self._show_task_menu,
+                                           background=surface)
+        self.task_menu_button.pack(side="left", padx=(6, 0))
+
+        clock_row = tk.Frame(body, bg=surface)
+        clock_row.pack(fill="x")
+        self.clock_label = tk.Label(clock_row, textvariable=self.clock_var,
+                                    font=theme.font("timer"), bg=surface, fg=self.palette.text)
+        self.clock_label.pack(side="left")
+        self.timer_button = PillButton(clock_row, text="Start", command=self.toggle_timer,
+                                       variant="primary", height=40, radius=20, width=104,
+                                       background=surface)
+        self.timer_button.pack(side="right", pady=(6, 0))
+
+        status_row = tk.Frame(body, bg=surface)
+        status_row.pack(fill="x", pady=(theme.SPACE_S, 0))
+        self.status_label = tk.Label(status_row, textvariable=self.status_var,
+                                     font=theme.font("caption"), bg=surface,
+                                     fg=self.palette.text_secondary, anchor="w",
+                                     justify="left", wraplength=240)
+        self.status_label.pack(side="left")
+        self.discard_button = PillButton(status_row, text="Discard", command=self.discard_timer,
+                                         variant="plain", height=26, background=surface)
+        self.discard_button.pack(side="right")
+
+    def _build_entries(self, parent) -> None:
+        totals = tk.Frame(parent, bg=self.palette.canvas)
+        totals.pack(fill="x", pady=(theme.SPACE_L, theme.SPACE_S))
+        tk.Label(totals, textvariable=self.totals_var, font=theme.font("caption"),
+                 bg=self.palette.canvas, fg=self.palette.text_secondary).pack(side="left")
+        PillButton(totals, text="+ Add entry", command=self.add_manual_entry, variant="secondary",
+                   height=28, background=self.palette.canvas).pack(side="right")
+
+        card = Card(parent, padding=0, background=self.palette.surface)
+        card.pack(fill="both", expand=True)
+        card.stretch_body()
+        self.entry_list = EntryList(
+            card.body, on_select=lambda _id: self._update_entry_actions(),
+            on_activate=lambda entry_id: self.edit_entry(entry_id),
+            background=self.palette.surface, height=220,
         )
-        ttk.Button(header, text="Settings", style="Link.TButton", command=self.open_settings).grid(
-            row=0, column=2, padx=(6, 0)
-        )
+        self.entry_list.pack(fill="both", expand=True, pady=theme.SPACE_S)
 
-        card = ttk.Frame(root, style="Card.TFrame", padding=14)
-        card.grid(row=1, column=0, sticky="ew", pady=(10, 0))
-        card.columnconfigure(0, weight=1)
+    def _build_footer(self, parent) -> None:
+        footer = tk.Frame(parent, bg=self.palette.canvas)
+        footer.pack(fill="x", pady=(theme.SPACE_M, 0))
+        self.export_button = PillButton(footer, text="Send to Outlook", command=self.export_selected,
+                                        variant="primary", height=34,
+                                        background=self.palette.canvas)
+        self.export_button.pack(side="left")
+        self.edit_button = PillButton(footer, text="Edit", command=self.edit_selected, height=34,
+                                      background=self.palette.canvas)
+        self.edit_button.pack(side="left", padx=(theme.SPACE_S, 0))
+        self.delete_button = PillButton(footer, text="Delete", command=self.delete_selected,
+                                        height=34, background=self.palette.canvas)
+        self.delete_button.pack(side="left", padx=(theme.SPACE_S, 0))
+        self._update_entry_actions()
 
-        ttk.Label(card, text="TASK", style="CardMuted.TLabel").grid(row=0, column=0, sticky="w")
-        self.task_combo = ttk.Combobox(card, textvariable=self.task_var, width=30)
-        self.task_combo.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(2, 8))
-        self.description_entry = ttk.Entry(card, textvariable=self.description_var)
-        self.description_entry.grid(row=2, column=0, columnspan=2, sticky="ew")
-        self._add_placeholder(self.description_entry, "Optional note for the calendar event")
+    def _update_entry_actions(self) -> None:
+        state = "normal" if self.entry_list.selected_id else "disabled"
+        for button in (self.export_button, self.edit_button, self.delete_button):
+            button.configure(state=state)
 
-        ttk.Label(card, textvariable=self.clock_var, style="Clock.TLabel").grid(
-            row=3, column=0, sticky="w", pady=(10, 0)
-        )
-        self.timer_button = ttk.Button(card, text="Start", style="Go.TButton", width=10,
-                                       command=self.toggle_timer)
-        self.timer_button.grid(row=3, column=1, sticky="e", pady=(10, 0))
-        self.discard_button = ttk.Button(card, text="Discard", command=self.discard_timer)
-        self.discard_button.grid(row=4, column=1, sticky="e", pady=(6, 0))
-        ttk.Label(card, textvariable=self.status_var, style="CardMuted.TLabel",
-                  wraplength=260, justify="left").grid(row=4, column=0, sticky="w", pady=(6, 0))
+    # ---------------------------------------------------------------- tasks
+    def refresh_tasks(self) -> None:
+        self._task_labels = [t.label for t in self.store.active_tasks()]
 
-        actions = ttk.Frame(root)
-        actions.grid(row=2, column=0, sticky="ew", pady=(10, 0))
-        ttk.Button(actions, text="+ Add entry manually", style="Accent.TButton",
-                   command=self.add_manual_entry).pack(side="left")
-        ttk.Button(actions, text="Export CSV", command=self.export_csv).pack(side="right")
+    def _show_task_menu(self) -> None:
+        """The chevron lists saved tasks; the field itself accepts new ones."""
+        menu = tk.Menu(self, tearoff=0)
+        for label in self._task_labels:
+            menu.add_command(label=label, command=lambda value=label: self._pick_task(value))
+        if not self._task_labels:
+            menu.add_command(label="No saved tasks yet", state="disabled")
+        menu.add_separator()
+        menu.add_command(label="Manage tasks…", command=self.manage_tasks)
+        try:
+            widget = self.task_menu_button
+            menu.tk_popup(widget.winfo_rootx() - 180, widget.winfo_rooty() + widget.winfo_height())
+        finally:
+            menu.grab_release()
 
-        totals = ttk.Frame(root)
-        totals.grid(row=3, column=0, sticky="ew", pady=(12, 4))
-        ttk.Label(totals, textvariable=self.totals_var, style="Muted.TLabel").pack(side="left")
-        ttk.Label(totals, text=f"v{__version__}", style="Muted.TLabel").pack(side="right")
+    def _pick_task(self, label: str) -> None:
+        self.task_field.set(label)
 
-        list_frame = ttk.Frame(root)
-        list_frame.grid(row=4, column=0, sticky="nsew")
-        list_frame.columnconfigure(0, weight=1)
-        list_frame.rowconfigure(0, weight=1)
+    def _task_text(self) -> str:
+        return self.task_field.get().strip()
 
-        columns = ("when", "task", "length", "calendar")
-        self.tree = ttk.Treeview(list_frame, columns=columns, show="headings", selectmode="browse")
-        headings = (("when", "When", 142), ("task", "Task", 142), ("length", "Time", 62),
-                    ("calendar", "Outlook", 62))
-        for key, title, width in headings:
-            self.tree.heading(key, text=title)
-            self.tree.column(key, width=width, anchor="w",
-                             stretch=(key == "task"))
-        self.tree.grid(row=0, column=0, sticky="nsew")
-        scrollbar = ttk.Scrollbar(list_frame, orient="vertical", command=self.tree.yview)
-        scrollbar.grid(row=0, column=1, sticky="ns")
-        self.tree.configure(yscrollcommand=scrollbar.set)
-        self.tree.tag_configure("exported", foreground=theme.MUTED)
-        self.tree.bind("<Double-1>", lambda _event: self.edit_selected())
+    def _selected_task(self) -> Optional[Task]:
+        text = self._task_text()
+        if not text:
+            return None
+        for task in self.store.tasks:
+            if task.label.lower() == text.lower() or task.name.lower() == text.lower():
+                return task
+        return self.store.add_task(Task(name=text))
 
-        entry_actions = ttk.Frame(root)
-        entry_actions.grid(row=5, column=0, sticky="ew", pady=(10, 0))
-        ttk.Button(entry_actions, text="Send to Outlook", style="Accent.TButton",
-                   command=self.export_selected).pack(side="left")
-        ttk.Button(entry_actions, text="Edit", command=self.edit_selected).pack(side="left",
-                                                                               padx=(8, 0))
-        ttk.Button(entry_actions, text="Delete", command=self.delete_selected).pack(side="left",
-                                                                                   padx=(8, 0))
+    def manage_tasks(self) -> None:
+        TasksDialog(self, self.store, on_change=self.refresh_tasks)
 
-    def _add_placeholder(self, entry: ttk.Entry, text: str) -> None:
-        """Grey hint text that disappears on focus - keeps the card uncluttered."""
-        entry.insert(0, text)
-        entry.configure(foreground=theme.MUTED)
-        entry._placeholder = text  # type: ignore[attr-defined]
-
-        def on_focus_in(_event):
-            if entry.get() == text:
-                entry.delete(0, "end")
-                entry.configure(foreground=theme.FG)
-
-        def on_focus_out(_event):
-            if not entry.get().strip():
-                entry.insert(0, text)
-                entry.configure(foreground=theme.MUTED)
-
-        entry.bind("<FocusIn>", on_focus_in)
-        entry.bind("<FocusOut>", on_focus_out)
-
-    def _description(self) -> str:
-        text = self.description_var.get().strip()
-        placeholder = getattr(self.description_entry, "_placeholder", "")
-        return "" if text == placeholder else text
-
-    def _clear_description(self) -> None:
-        self.description_entry.delete(0, "end")
-        self.description_entry.configure(foreground=theme.MUTED)
-        placeholder = getattr(self.description_entry, "_placeholder", "")
-        if placeholder:
-            self.description_entry.insert(0, placeholder)
+    def _show_overflow_menu(self) -> None:
+        menu = tk.Menu(self, tearoff=0)
+        menu.add_command(label="Manage tasks…", command=self.manage_tasks)
+        menu.add_command(label="Export timesheet as CSV…", command=self.export_csv)
+        menu.add_separator()
+        menu.add_command(label=f"{APP_NAME} {__version__}", state="disabled")
+        try:
+            widget = self.menu_button
+            menu.tk_popup(widget.winfo_rootx() - 150,
+                          widget.winfo_rooty() + widget.winfo_height() + 4)
+        finally:
+            menu.grab_release()
 
     # ------------------------------------------------------------ settings
     def apply_settings(self) -> None:
@@ -171,16 +211,22 @@ class TimesheetWidget(tk.Tk):
     def open_settings(self) -> None:
         SettingsDialog(self, self.store, on_change=self._settings_changed)
 
-    def _settings_changed(self) -> None:
+    def _settings_changed(self, appearance_changed: bool = False) -> None:
         self.apply_settings()
+        if appearance_changed:
+            self.restyle()
         self.refresh_entries()
         self.status_var.set("Settings saved")
 
-    def manage_tasks(self) -> None:
-        TasksDialog(self, self.store, on_change=self.refresh_tasks)
-
-    def refresh_tasks(self) -> None:
-        self.task_combo["values"] = [t.label for t in self.store.active_tasks()]
+    def restyle(self) -> None:
+        """Rebuild the UI after an appearance change - colours are baked in."""
+        self.palette = theme.use(self, self.store.get("appearance", "system"))
+        self.root_frame.destroy()
+        self._build()
+        self.refresh_tasks()
+        self.refresh_entries()
+        if self.store.running:
+            self._restore_running_timer()
 
     # --------------------------------------------------------------- timer
     def _restore_running_timer(self) -> None:
@@ -189,20 +235,16 @@ class TimesheetWidget(tk.Tk):
         if started is None:
             return
         running = self.store.running or {}
-        self.task_var.set(running.get("task_name", ""))
-        description = running.get("description", "")
-        if description:
-            self.description_entry.delete(0, "end")
-            self.description_entry.configure(foreground=theme.FG)
-            self.description_entry.insert(0, description)
+        self.task_field.set(running.get("task_name", ""))
         self._set_running_ui(True)
         self.status_var.set(f"Running since {started:%H:%M}")
 
     def _set_running_ui(self, running: bool) -> None:
         self.timer_button.configure(text="Stop" if running else "Start",
-                                    style="Stop.TButton" if running else "Go.TButton")
-        self.discard_button.state(["!disabled"] if running else ["disabled"])
-        self.task_combo.configure(state="disabled" if running else "normal")
+                                    variant="danger" if running else "primary")
+        self.discard_button.configure(state="normal" if running else "disabled")
+        self.task_field.set_enabled(not running)
+        self.task_menu_button.set_enabled(not running)
 
     def toggle_timer(self) -> None:
         if self.store.running:
@@ -210,27 +252,16 @@ class TimesheetWidget(tk.Tk):
         else:
             self.start_timer()
 
-    def _selected_task(self) -> Optional[Task]:
-        text = self.task_var.get().strip()
-        if not text:
-            return None
-        for task in self.store.tasks:
-            if task.label.lower() == text.lower() or task.name.lower() == text.lower():
-                return task
-        return self.store.add_task(Task(name=text))
-
     def start_timer(self) -> None:
         task = self._selected_task()
-        description = self._description()
-        if task is None and not description:
-            messagebox.showinfo(APP_NAME, "Pick a task (or type a new one) before starting.",
+        if task is None:
+            messagebox.showinfo(APP_NAME, "Type what you are working on, or pick a saved task.",
                                 parent=self)
-            self.task_combo.focus_set()
+            self.task_field.focus_set()
             return
-        self.store.start_running(task, description)
+        self.store.start_running(task, "")
         self.refresh_tasks()
-        if task:
-            self.task_var.set(task.label)
+        self.task_field.set(task.label)
         self._set_running_ui(True)
         self.status_var.set(f"Running since {now_local():%H:%M}")
         self._tick()
@@ -257,8 +288,8 @@ class TimesheetWidget(tk.Tk):
         )
         self.store.add_entry(entry)
         self.refresh_entries()
+        self.entry_list.select(entry.id)
         self.status_var.set(f"Logged {format_hm(entry.duration)}")
-        self._clear_description()
         if self.store.get("prompt_export_after_stop"):
             self.open_export_dialog(entry)
 
@@ -292,35 +323,35 @@ class TimesheetWidget(tk.Tk):
 
     # ------------------------------------------------------------- entries
     def refresh_entries(self) -> None:
-        self.tree.delete(*self.tree.get_children())
-        for entry in self.store.recent_entries(50):
-            when = f"{entry.start:%a %d %b %H:%M}"
-            calendar = "Sent" if entry.exported else "-"
-            self.tree.insert(
-                "", "end", iid=entry.id,
-                values=(when, entry.task_name or entry.description, format_hm(entry.duration),
-                        calendar),
-                tags=("exported",) if entry.exported else (),
-            )
+        entries = self.store.recent_entries(50)
+        self.entry_list.set_entries(entries)
+        if self.entry_list.selected_id is None and entries:
+            self.entry_list.selected_id = entries[0].id
+            self.entry_list.redraw()
         self.totals_var.set(
-            f"Today {format_hm(self.store.today_total())}   |   "
+            f"Today {format_hm(self.store.today_total())}  ·  "
             f"This week {format_hm(self.store.week_total())}"
         )
+        self._update_entry_actions()
 
     def _selected_entry(self) -> Optional[TimeEntry]:
-        selection = self.tree.selection()
-        if not selection:
+        entry = self.entry_list.selected_entry()
+        if entry is None:
             messagebox.showinfo(APP_NAME, "Select an entry in the list first.", parent=self)
-            return None
-        return self.store.entry_by_id(selection[0])
+        return entry
 
     def add_manual_entry(self) -> None:
         ManualEntryDialog(self, self.store, on_saved=self._entry_saved)
 
+    def edit_entry(self, entry_id: str) -> None:
+        entry = self.store.entry_by_id(entry_id)
+        if entry:
+            ManualEntryDialog(self, self.store, on_saved=self._entry_saved, entry=entry)
+
     def edit_selected(self) -> None:
         entry = self._selected_entry()
         if entry:
-            ManualEntryDialog(self, self.store, on_saved=self._entry_saved, entry=entry)
+            self.edit_entry(entry.id)
 
     def delete_selected(self) -> None:
         entry = self._selected_entry()
@@ -334,6 +365,7 @@ class TimesheetWidget(tk.Tk):
     def _entry_saved(self, entry: TimeEntry, export: bool) -> None:
         self.refresh_entries()
         self.refresh_tasks()
+        self.entry_list.select(entry.id)
         self.status_var.set(f"Saved {format_hm(entry.duration)}")
         if export:
             self.open_export_dialog(entry)
@@ -375,6 +407,7 @@ class TimesheetWidget(tk.Tk):
         if task:
             task.default_calendar = reference
             self.store.update_task(task)
+        self._close_sign_in_notice()
         self.refresh_entries()
         self.status_var.set(result.message)
 
@@ -430,7 +463,7 @@ class TimesheetWidget(tk.Tk):
                 return
             except tk.TclError:  # pragma: no cover - invalid stored geometry
                 pass
-        self.geometry("470x640")
+        self.geometry("420x640")
 
     def _cancel_tick(self) -> None:
         if self._tick_job is not None:

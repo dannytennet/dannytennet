@@ -28,6 +28,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "open_ics_after_export": True,
     "prompt_export_after_stop": True,
     "always_on_top": True,
+    "appearance": "system",       # system | light | dark
     "graph_client_id": "",
     "graph_tenant": "common",
     "last_calendar": "",         # "<backend>:<calendar id>"
