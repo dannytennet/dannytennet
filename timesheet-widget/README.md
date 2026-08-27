@@ -136,12 +136,34 @@ uses `pythonw` when it is available, so no console window appears.
 
 **macOS** - **System Settings → General → Login Items** → add `run.sh`.
 
-For a single-file executable with no visible Python:
+## Building an installer
+
+The `packaging/` folder turns the widget into a normal installable app - Python is bundled
+inside, so the person installing it needs nothing pre-installed.
+
+**Windows** - produces `dist\TimesheetWidget-Setup-<version>.exe`:
+
+1. Install [Inno Setup 6](https://jrsoftware.org/isinfo.php) (free, one click).
+2. Run `packaging\build-windows.bat`.
+
+The Setup.exe installs per-user (no admin prompt), creates a Start-menu entry, and offers a
+desktop shortcut and a "start when I sign in" option. Uninstall works from Windows Settings
+like any other app, and never touches your logged entries. Without Inno Setup the script
+still leaves a runnable `dist\Timesheet Widget\Timesheet Widget.exe`.
+
+**macOS** - produces `dist/TimesheetWidget-<version>.dmg`:
 
 ```
-pip install pyinstaller
-pyinstaller --noconsole --onefile --name "Timesheet Widget" -p . timesheet_widget/app.py
+packaging/build-macos.sh
 ```
+
+Open the DMG and drag the app to Applications. The app is unsigned, so the first launch is
+right-click → Open.
+
+The pieces, if you want to adapt them: `packaging/timesheet_widget.spec` (the PyInstaller
+build), `packaging/windows/installer.iss` (the Inno Setup script),
+`packaging/make_icon.py` (draws `assets/icon.*`). Builds are not cross-platform - make the
+Windows installer on Windows and the DMG on a Mac.
 
 ## Tests
 
