@@ -384,19 +384,25 @@ class SettingsDialog(ModalDialog):
         ttk.Label(frame, text="Microsoft 365 sign-in (only for the online connection)").grid(
             row=9, column=0, sticky="w"
         )
-        ttk.Label(frame, text="Application (client) id").grid(row=10, column=0, sticky="w",
-                                                              pady=(8, 2))
-        ttk.Entry(frame, textvariable=self.client_id_var, width=44).grid(row=11, column=0,
+        ttk.Label(
+            frame,
+            text=("You sign in through your browser the first time you export; the widget "
+                  "keeps no password."),
+            style="Muted.TLabel", wraplength=380, justify="left",
+        ).grid(row=10, column=0, sticky="w", pady=(2, 0))
+        ttk.Label(frame, text="Application (client) id").grid(row=11, column=0, sticky="w",
+                                                              pady=(10, 2))
+        ttk.Entry(frame, textvariable=self.client_id_var, width=44).grid(row=12, column=0,
                                                                         sticky="ew")
         ttk.Label(frame, text="Tenant (common, organizations, or your tenant id)").grid(
-            row=12, column=0, sticky="w", pady=(8, 2)
+            row=13, column=0, sticky="w", pady=(8, 2)
         )
-        ttk.Entry(frame, textvariable=self.tenant_var, width=44).grid(row=13, column=0, sticky="ew")
+        ttk.Entry(frame, textvariable=self.tenant_var, width=44).grid(row=14, column=0, sticky="ew")
         ttk.Label(frame, text="See the README for the one-off app registration steps.",
-                  style="Muted.TLabel").grid(row=14, column=0, sticky="w", pady=(6, 0))
+                  style="Muted.TLabel").grid(row=15, column=0, sticky="w", pady=(6, 0))
 
         buttons = ttk.Frame(frame)
-        buttons.grid(row=15, column=0, sticky="e", pady=(16, 0))
+        buttons.grid(row=16, column=0, sticky="e", pady=(16, 0))
         ttk.Button(buttons, text="Sign out of Microsoft 365",
                    command=self._sign_out).pack(side="left", padx=(0, 8))
         ttk.Button(buttons, text="Cancel", command=self.close).pack(side="left", padx=(0, 8))

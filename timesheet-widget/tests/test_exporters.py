@@ -1,12 +1,25 @@
+import base64
+import hashlib
 import tempfile
+import threading
+import time
 import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
 from timesheet_widget.exporters import build_exporters, pick_backend
 from timesheet_widget.exporters.base import Calendar, ExporterError, ExportOptions
-from timesheet_widget.exporters.graph import GraphExporter, TokenCache, graph_time
+from timesheet_widget.exporters.graph import (
+    GraphExporter,
+    LoopbackServer,
+    TokenCache,
+    graph_time,
+    pkce_pair,
+)
 from timesheet_widget.exporters.ics_file import IcsExporter, build_ics, escape_text, fold
 from timesheet_widget.exporters.outlook_com import OutlookComExporter
 from timesheet_widget.models import TimeEntry
@@ -279,6 +292,153 @@ class OutlookComTests(unittest.TestCase):
         with mock.patch("timesheet_widget.exporters.outlook_com.sys.platform", "linux"):
             self.assertFalse(self.exporter.is_available())
             self.assertIn("Windows", self.exporter.unavailable_reason())
+
+
+class OAuthTests(unittest.TestCase):
+    """The browser sign-in: authorization code + PKCE over a loopback redirect."""
+
+    def setUp(self):
+        self.cache = TokenCache(Path(tempfile.mkdtemp()) / "token.json")
+
+    def test_pkce_challenge_is_the_s256_of_the_verifier(self):
+        verifier, challenge = pkce_pair()
+        expected = base64.urlsafe_b64encode(
+            hashlib.sha256(verifier.encode("ascii")).digest()
+        ).decode().rstrip("=")
+        self.assertEqual(challenge, expected)
+        self.assertGreaterEqual(len(verifier), 43)     # RFC 7636 minimum
+        self.assertLessEqual(len(verifier), 128)
+        self.assertNotIn("=", verifier + challenge)    # base64url, unpadded
+        self.assertNotEqual(pkce_pair()[0], verifier)  # fresh every time
+
+    def test_authorize_url_asks_for_a_code_with_pkce(self):
+        exporter = GraphExporter(client_id="client-123", tenant="contoso.onmicrosoft.com")
+        url = exporter._authorize_url("http://localhost:5123", "challenge-abc", "state-xyz")
+        parsed = urllib.parse.urlparse(url)
+        params = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
+        self.assertEqual(parsed.netloc, "login.microsoftonline.com")
+        self.assertEqual(parsed.path, "/contoso.onmicrosoft.com/oauth2/v2.0/authorize")
+        self.assertEqual(params["client_id"], "client-123")
+        self.assertEqual(params["response_type"], "code")
+        self.assertEqual(params["redirect_uri"], "http://localhost:5123")
+        self.assertEqual(params["code_challenge"], "challenge-abc")
+        self.assertEqual(params["code_challenge_method"], "S256")
+        self.assertEqual(params["state"], "state-xyz")
+        self.assertIn("Calendars.ReadWrite", params["scope"])
+        self.assertIn("offline_access", params["scope"])
+        self.assertNotIn("client_secret", params)
+
+    def test_loopback_server_captures_the_redirect(self):
+        server = LoopbackServer("state-xyz")
+        waiter = threading.Thread(target=lambda: server.wait_for_redirect(timeout=5))
+        waiter.start()
+        with urllib.request.urlopen(f"{server.redirect_uri}/?code=abc&state=state-xyz",
+                                    timeout=5) as response:
+            page = response.read().decode()
+        waiter.join(5)
+        server.server_close()
+        self.assertIn("signed in", page)
+        self.assertEqual(server.result["code"], "abc")
+
+    def test_a_redirect_with_the_wrong_state_is_rejected(self):
+        server = LoopbackServer("state-xyz")
+        server.timeout = 5
+        handler = threading.Thread(target=server.handle_request)   # serve one request
+        handler.start()
+        with self.assertRaises(urllib.error.HTTPError) as raised:
+            urllib.request.urlopen(f"{server.redirect_uri}/?code=abc&state=wrong", timeout=5)
+        handler.join(5)
+        server.server_close()
+        self.assertEqual(raised.exception.code, 400)
+        self.assertIsNone(server.result)
+
+    def test_sign_in_exchanges_the_code_for_tokens(self):
+        """Drive the whole flow: browser -> redirect -> token exchange."""
+        exchanged = {}
+
+        def fake_token_call(url, data):
+            exchanged.update(data)
+            exchanged["url"] = url
+            return {"access_token": "at-1", "refresh_token": "rt-1", "expires_in": 3600}
+
+        def fake_browser(url):
+            # Stand in for the user signing in: Microsoft redirects back to us.
+            params = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
+            exchanged["challenge"] = params["code_challenge"]
+            threading.Thread(
+                target=lambda: urllib.request.urlopen(
+                    f"{params['redirect_uri']}/?code=auth-code&state={params['state']}", timeout=5
+                ).close(),
+                daemon=True,
+            ).start()
+
+        notices = []
+        exporter = GraphExporter(client_id="client-123", cache=self.cache,
+                                 on_sign_in=notices.append, open_browser=fake_browser)
+        with mock.patch("timesheet_widget.exporters.graph._post_form", side_effect=fake_token_call):
+            token = exporter._access_token()
+
+        self.assertEqual(token, "at-1")
+        self.assertEqual(exchanged["grant_type"], "authorization_code")
+        self.assertEqual(exchanged["code"], "auth-code")
+        self.assertTrue(exchanged["redirect_uri"].startswith("http://localhost:"))
+        self.assertNotIn("client_secret", exchanged)
+        # The verifier sent now must match the challenge shown to Microsoft earlier.
+        digest = hashlib.sha256(exchanged["code_verifier"].encode("ascii")).digest()
+        self.assertEqual(base64.urlsafe_b64encode(digest).decode().rstrip("="),
+                         exchanged["challenge"])
+        self.assertEqual(self.cache.read()["refresh_token"], "rt-1")
+        self.assertTrue(exporter.signed_in)
+        # The UI is told the sign-in URL, then told it has finished.
+        self.assertTrue(notices[0].startswith("https://login.microsoftonline.com/"))
+        self.assertEqual(notices[-1], "")
+
+    def test_a_cached_token_skips_the_browser_entirely(self):
+        self.cache.write({"access_token": "still-good", "refresh_token": "rt-1",
+                          "expires_at": time.time() + 3600})
+        exporter = GraphExporter(client_id="client-123", cache=self.cache,
+                                 open_browser=self.fail)
+        self.assertEqual(exporter._access_token(), "still-good")
+
+    def test_an_expired_token_is_refreshed_silently(self):
+        self.cache.write({"access_token": "old", "refresh_token": "rt-1", "expires_at": 0})
+        exporter = GraphExporter(client_id="client-123", cache=self.cache,
+                                 open_browser=self.fail)
+        with mock.patch("timesheet_widget.exporters.graph._post_form",
+                        return_value={"access_token": "new", "expires_in": 3600}) as call:
+            self.assertEqual(exporter._access_token(), "new")
+        self.assertEqual(call.call_args[0][1]["grant_type"], "refresh_token")
+        self.assertEqual(self.cache.read()["refresh_token"], "rt-1")  # kept for next time
+
+    def test_a_denied_sign_in_is_reported_not_swallowed(self):
+        def fake_browser(url):
+            params = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
+            threading.Thread(
+                target=lambda: self._get_ignoring_status(
+                    f"{params['redirect_uri']}/?error=access_denied"
+                    f"&error_description=User+cancelled&state={params['state']}"
+                ),
+                daemon=True,
+            ).start()
+
+        exporter = GraphExporter(client_id="client-123", cache=self.cache,
+                                 open_browser=fake_browser)
+        with self.assertRaises(ExporterError) as raised:
+            exporter._access_token()
+        self.assertIn("User cancelled", str(raised.exception))
+
+    @staticmethod
+    def _get_ignoring_status(url):
+        try:
+            urllib.request.urlopen(url, timeout=5).close()
+        except urllib.error.HTTPError:
+            pass
+
+    def test_sign_out_forgets_the_refresh_token(self):
+        self.cache.write({"refresh_token": "rt-1"})
+        exporter = GraphExporter(client_id="client-123", cache=self.cache)
+        exporter.sign_out()
+        self.assertFalse(exporter.signed_in)
 
 
 class BackendSelectionTests(unittest.TestCase):

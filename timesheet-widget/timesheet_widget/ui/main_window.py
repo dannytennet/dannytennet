@@ -15,7 +15,7 @@ from ..storage import Store, csv_rows
 from ..util import format_duration, format_hm, now_local, round_entry_times
 from . import theme
 from .dialogs import ManualEntryDialog, SettingsDialog, TasksDialog
-from .export_dialog import DeviceCodePrompt, ExportDialog
+from .export_dialog import ExportDialog, SignInNotice
 
 MIN_ENTRY_SECONDS = 30
 
@@ -27,12 +27,13 @@ class TimesheetWidget(tk.Tk):
         self.title(APP_NAME)
         self.minsize(460, 560)
         self.fonts = theme.apply(self)
-        self.exporters = build_exporters(self.store.settings, self._prompt_device_code)
+        self.exporters = build_exporters(self.store.settings, self._sign_in_started)
 
         self._tick_job: Optional[str] = None
-        # The Graph backend asks for a sign-in code from a worker thread; Tk may
-        # only be touched from this one, so the request comes across a queue.
-        self._device_codes: "queue.Queue[tuple[str, str]]" = queue.Queue()
+        # The Graph backend starts a browser sign-in from a worker thread; Tk may
+        # only be touched from this one, so the notice comes across a queue.
+        self._sign_in_urls: "queue.Queue[str]" = queue.Queue()
+        self._sign_in_notice: Optional[SignInNotice] = None
         self.clock_var = tk.StringVar(value="0:00:00")
         self.status_var = tk.StringVar(value="Ready")
         self.totals_var = tk.StringVar(value="")
@@ -164,7 +165,7 @@ class TimesheetWidget(tk.Tk):
 
     # ------------------------------------------------------------ settings
     def apply_settings(self) -> None:
-        self.exporters = build_exporters(self.store.settings, self._prompt_device_code)
+        self.exporters = build_exporters(self.store.settings, self._sign_in_started)
         self.attributes("-topmost", bool(self.store.get("always_on_top")))
 
     def open_settings(self) -> None:
@@ -281,7 +282,7 @@ class TimesheetWidget(tk.Tk):
         try:
             if not self.winfo_exists():
                 return
-            self._drain_device_codes()
+            self._drain_sign_in_notices()
             started = self.store.running_since()
             if started is not None:
                 self.clock_var.set(format_duration(now_local() - started))
@@ -377,17 +378,31 @@ class TimesheetWidget(tk.Tk):
         self.refresh_entries()
         self.status_var.set(result.message)
 
-    def _prompt_device_code(self, url: str, code: str) -> None:
-        """Called from the Graph worker thread; the UI thread picks it up."""
-        self._device_codes.put((url, code))
+    def _sign_in_started(self, url: str) -> None:
+        """Called from the Graph worker thread; the UI thread picks it up.
 
-    def _drain_device_codes(self) -> None:
+        An empty URL means the sign-in has finished, so the notice can go.
+        """
+        self._sign_in_urls.put(url)
+
+    def _drain_sign_in_notices(self) -> None:
         while True:
             try:
-                url, code = self._device_codes.get_nowait()
+                url = self._sign_in_urls.get_nowait()
             except queue.Empty:
                 break
-            DeviceCodePrompt(self, url, code)
+            self._close_sign_in_notice()
+            if url:
+                self._sign_in_notice = SignInNotice(self, url)
+
+    def _close_sign_in_notice(self) -> None:
+        """The sign-in finished (or failed), so the notice has done its job."""
+        notice, self._sign_in_notice = self._sign_in_notice, None
+        if notice is not None:
+            try:
+                notice.destroy()
+            except tk.TclError:  # pragma: no cover - already closed by the user
+                pass
 
     def export_csv(self) -> None:
         if not self.store.entries:

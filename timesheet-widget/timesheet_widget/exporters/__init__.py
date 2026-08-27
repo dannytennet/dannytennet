@@ -24,14 +24,14 @@ __all__ = [
 ]
 
 
-def build_exporters(settings, prompt_device_code: Optional[Callable[[str, str], None]] = None) -> dict[str, Exporter]:
+def build_exporters(settings, on_sign_in: Optional[Callable[[str], None]] = None) -> dict[str, Exporter]:
     """Instantiate every backend, configured from the user's settings."""
     return {
         OutlookComExporter.key: OutlookComExporter(),
         GraphExporter.key: GraphExporter(
             client_id=settings.get("graph_client_id", ""),
             tenant=settings.get("graph_tenant", "common"),
-            prompt_device_code=prompt_device_code,
+            on_sign_in=on_sign_in,
         ),
         IcsExporter.key: IcsExporter(
             open_after_export=bool(settings.get("open_ics_after_export", True))

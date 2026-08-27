@@ -355,12 +355,12 @@ class ExportDialog(tk.Toplevel):
         self.destroy()
 
 
-class DeviceCodePrompt(tk.Toplevel):
-    """Shown while the Graph backend waits for the user to finish signing in."""
+class SignInNotice(tk.Toplevel):
+    """Shown while the browser is away at the Microsoft sign-in page."""
 
-    def __init__(self, master, url: str, code: str) -> None:
+    def __init__(self, master, url: str) -> None:
         super().__init__(master)
-        self.title("Sign in to Microsoft")
+        self.title("Signing in to Microsoft")
         self.configure(bg=theme.BG)
         self.resizable(False, False)
         self.transient(master)
@@ -369,23 +369,21 @@ class DeviceCodePrompt(tk.Toplevel):
         ttk.Label(frame, text="Finish signing in", style="Heading.TLabel").pack(anchor="w")
         ttk.Label(
             frame,
-            text=f"Open {url} and enter this code:",
+            text=("Your browser has opened the Microsoft sign-in page. Sign in there and this "
+                  "window will close on its own.\n\nIf no browser opened, use the button below."),
             style="Muted.TLabel",
-            wraplength=320,
+            wraplength=340,
             justify="left",
-        ).pack(anchor="w", pady=(8, 6))
-        code_entry = ttk.Entry(frame, width=18, justify="center")
-        code_entry.insert(0, code)
-        code_entry.configure(state="readonly")
-        code_entry.pack(anchor="w", pady=(0, 10))
+        ).pack(anchor="w", pady=(8, 12))
         row = ttk.Frame(frame)
         row.pack(anchor="w")
         ttk.Button(row, text="Open sign-in page", style="Accent.TButton",
                    command=lambda: webbrowser.open(url)).pack(side="left", padx=(0, 8))
-        ttk.Button(row, text="Copy code", command=lambda: self._copy(code)).pack(side="left",
-                                                                                padx=(0, 8))
+        ttk.Button(row, text="Copy link", command=lambda: self._copy(url)).pack(side="left",
+                                                                               padx=(0, 8))
         ttk.Button(row, text="Close", command=self.destroy).pack(side="left")
+        self.bind("<Escape>", lambda _event: self.destroy())
 
-    def _copy(self, code: str) -> None:
+    def _copy(self, url: str) -> None:
         self.clipboard_clear()
-        self.clipboard_append(code)
+        self.clipboard_append(url)

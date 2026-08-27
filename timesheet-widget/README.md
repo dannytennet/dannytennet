@@ -56,22 +56,33 @@ pip install pywin32
 
 ### 2. Microsoft 365 / Outlook on the web - works on any platform
 
-Signs in with your Microsoft account and lists the calendars on the account. One-off setup:
+Signs in through your browser with your Microsoft account and lists the calendars on it.
+
+The first export opens the normal Microsoft sign-in page in your default browser. Sign in
+there, approve the calendar permission once, and the widget picks up from the redirect and
+carries on - nothing to type back in. After that it stays signed in.
+
+**One-off app registration:**
 
 1. Go to <https://entra.microsoft.com> → **App registrations** → **New registration**.
-2. Name it anything (e.g. *Timesheet Widget*), choose **Accounts in any organizational
-   directory and personal Microsoft accounts**, and register it.
-3. Open **Authentication** → **Add a platform** → **Mobile and desktop applications**, and
-   turn on **Allow public client flows**.
+2. Name it anything (e.g. *Timesheet Widget*) and choose **Accounts in any organizational
+   directory and personal Microsoft accounts**.
+3. Under **Redirect URI**, pick the **Public client/native (mobile & desktop)** platform and
+   enter `http://localhost`. (Or add it afterwards under **Authentication** → **Add a
+   platform** → **Mobile and desktop applications**.)
 4. Copy the **Application (client) ID** into **Settings → Application (client) id** in the
    widget. Leave *Tenant* as `common` unless your IT team tells you otherwise.
 
-The first export opens a Microsoft sign-in page with a short code. The widget stores only a
-refresh token, in your data directory, readable by your user account alone. **Settings →
-Sign out of Microsoft 365** removes it.
-
-Some workplaces require an administrator to approve new app registrations - if step 1 is
+Some workplaces require an administrator to approve new app registrations - if that is
 blocked for you, use option 1 or 3 instead.
+
+**How the sign-in works.** OAuth 2.0 authorization code flow with PKCE, which is what
+Microsoft recommends for desktop apps: no client secret, no embedded browser, and no
+password ever passes through the widget. The redirect comes back to a short-lived server on
+`127.0.0.1` on a random port, which checks the `state` value, takes the single authorization
+code and shuts down. Only the refresh token is kept, in your data directory, readable by
+your user account alone; **Settings → Sign out of Microsoft 365** deletes it. The widget asks
+for one permission, `Calendars.ReadWrite`.
 
 ### 3. Calendar file (.ics) - always available, no setup
 
@@ -131,10 +142,11 @@ pyinstaller --noconsole --onefile --name "Timesheet Widget" -p . timesheet_widge
 python -m unittest discover -s tests -t .
 ```
 
-57 tests cover time parsing and rounding, storage, the `.ics` output, the Graph and
-backend-selection logic, the Outlook COM backend against a stand-in Outlook, and the widget
-itself (timer, manual entry, export). The UI tests skip themselves automatically when there
-is no display.
+67 tests cover time parsing and rounding, storage, the `.ics` output, the OAuth sign-in
+(PKCE, the loopback redirect and the token exchange, driven end to end against a stand-in
+Microsoft), the Outlook COM backend against a stand-in Outlook, and the widget itself
+(timer, manual entry, export). The UI tests skip themselves automatically when there is no
+display.
 
 ## How it fits together
 
@@ -147,7 +159,7 @@ timesheet_widget/
   exporters/
     base.py         Calendar / ExportOptions / Exporter interface
     outlook_com.py  Outlook desktop over COM (Windows)
-    graph.py        Microsoft Graph, device-code sign-in
+    graph.py        Microsoft Graph, OAuth sign-in (auth code + PKCE)
     ics_file.py     .ics writer
   ui/
     main_window.py  the widget

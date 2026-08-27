@@ -21,7 +21,7 @@ if TK_AVAILABLE:
     from timesheet_widget.models import TimeEntry
     from timesheet_widget.storage import Store
     from timesheet_widget.ui.dialogs import ManualEntryDialog
-    from timesheet_widget.ui.export_dialog import ExportDialog
+    from timesheet_widget.ui.export_dialog import ExportDialog, SignInNotice
     from timesheet_widget.ui.main_window import TimesheetWidget
     from timesheet_widget.util import now_local
 
@@ -195,6 +195,19 @@ class WidgetTests(unittest.TestCase):
         self.pump(10)
         self.assertEqual(dialog.categories_var.get(), "Finance,Governance")
         dialog._close()
+
+    def test_a_browser_sign_in_raises_and_dismisses_its_notice(self):
+        """The Graph backend signals from a worker thread; the UI thread shows it."""
+        self.widget._sign_in_started("https://login.microsoftonline.com/common/oauth2/authorize")
+        self.pump(70, pause=0.02)   # the queue is drained by the once-a-second tick
+        notice = self.widget._sign_in_notice
+        self.assertIsInstance(notice, SignInNotice)
+        self.assertTrue(notice.winfo_exists())
+
+        self.widget._sign_in_started("")   # the exporter reports the flow has finished
+        self.pump(70, pause=0.02)
+        self.assertIsNone(self.widget._sign_in_notice)
+        self.assertFalse(notice.winfo_exists())
 
     def test_entry_list_shows_totals_and_export_state(self):
         start = now_local().replace(hour=8, minute=0, second=0, microsecond=0)
