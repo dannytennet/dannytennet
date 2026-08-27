@@ -17,8 +17,8 @@ from ..util import (
     parse_duration_input,
 )
 from . import theme
-from .widgets import (Card, PillButton, Select, Separator, Switch, TextField,
-                      ellipsize, popup_task_menu)
+from .widgets import (Card, PillButton, Select, Separator, Switch, TaskDropdown,
+                      TextField, ellipsize)
 
 
 class Sheet(tk.Toplevel):
@@ -170,7 +170,13 @@ class ManualEntryDialog(Sheet):
                    command=self.close).pack(side="left")
 
     def _show_task_menu(self) -> None:
-        popup_task_menu(self, self.store.active_tasks(), self.task_field.set)
+        field = self.task_field
+        TaskDropdown(
+            self, self.store.active_tasks(), self.task_field.set,
+            x=field.winfo_rootx(), y=field.winfo_rooty() + field.winfo_height() + 4,
+            width=field.winfo_width() + 44,
+            regrab=self,   # this sheet is modal; take the grab back afterwards
+        )
 
     # ------------------------------------------------------------- helpers
     def _duration_changed(self) -> None:

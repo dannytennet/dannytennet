@@ -611,46 +611,202 @@ class VectorIcon(tk.Canvas):
                                   outline=colour)
 
 
-def popup_task_menu(parent, tasks, on_pick: Callable[[str], None],
-                    extra: Optional[list[tuple[str, Callable[[], None]]]] = None,
-                    x: Optional[int] = None, y: Optional[int] = None) -> tk.Menu:
-    """Show the task picker.
+class TaskDropdown(tk.Toplevel):
+    """The task picker: every task in one flat, scrollable list.
 
-    A short list is a flat menu. A long one (a BOQ import, say) is grouped by
-    each task's category - the claim phase - as cascading submenus, with any
-    uncategorised tasks listed first.
+    A frameless panel anchored under the task field - rows highlight on hover,
+    the wheel scrolls, a click picks, and Escape or clicking anywhere else
+    closes it. Optional ``extra`` actions ("Manage tasks…") sit in a footer
+    below the scrolling area.
     """
-    menu = tk.Menu(parent, tearoff=0)
-    if not tasks:
-        menu.add_command(label="No saved tasks yet", state="disabled")
-    elif len(tasks) <= 15:
-        for task in tasks:
-            menu.add_command(label=task.label,
-                             command=lambda value=task.label: on_pick(value))
-    else:
-        loose = [t for t in tasks if not t.categories]
-        for task in loose:
-            menu.add_command(label=task.label,
-                             command=lambda value=task.label: on_pick(value))
-        if loose:
-            menu.add_separator()
-        groups: dict[str, list] = {}
-        for task in tasks:
-            if task.categories:
-                groups.setdefault(task.categories, []).append(task)
-        for phase in sorted(groups):
-            submenu = tk.Menu(menu, tearoff=0)
-            for task in groups[phase]:
-                submenu.add_command(label=task.label,
-                                    command=lambda value=task.label: on_pick(value))
-            menu.add_cascade(label=phase, menu=submenu)
-    if extra:
-        menu.add_separator()
-        for label, command in extra:
-            menu.add_command(label=label, command=command)
-    try:
-        menu.tk_popup(x if x is not None else parent.winfo_pointerx(),
-                      y if y is not None else parent.winfo_pointery())
-    finally:
-        menu.grab_release()
-    return menu
+
+    ROW = 32
+    MAX_VISIBLE = 9
+
+    def __init__(self, master, tasks, on_pick: Callable[[str], None],
+                 extra: Optional[list[tuple[str, Callable[[], None]]]] = None,
+                 x: int = 0, y: int = 0, width: int = 300,
+                 regrab=None) -> None:
+        super().__init__(master)
+        self.palette = theme.palette
+        self._labels = [task.label for task in tasks]
+        self._on_pick = on_pick
+        self._extra = extra or []
+        self._regrab = regrab
+        self._hover_index: Optional[int] = None
+        self._hover_extra: Optional[int] = None
+        self._scroll_handle: Optional[int] = None
+
+        self.overrideredirect(True)
+        self.configure(bg=self.palette.border)   # 1px hairline all round
+        inner = tk.Frame(self, bg=self.palette.surface)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+
+        visible = min(self.MAX_VISIBLE, max(1, len(self._labels))) if self._labels else 1
+        self.canvas = tk.Canvas(inner, width=width - 2, height=visible * self.ROW,
+                                bg=self.palette.surface, highlightthickness=0, bd=0)
+        self.canvas.pack(fill="both", expand=True)
+        self.canvas.configure(scrollregion=(0, 0, width - 2,
+                                            max(1, len(self._labels)) * self.ROW),
+                              yscrollincrement=self.ROW)   # scroll whole rows
+        self.canvas.bind("<Motion>", self._motion)
+        self.canvas.bind("<Leave>", lambda _e: self._set_hover(None))
+        self.canvas.bind("<MouseWheel>", lambda e: self._scroll_by(-2 if e.delta > 0 else 2))
+        self.canvas.bind("<Button-4>", lambda _e: self._scroll_by(-3))
+        self.canvas.bind("<Button-5>", lambda _e: self._scroll_by(3))
+
+        self.footer_canvas: Optional[tk.Canvas] = None
+        if self._extra:
+            tk.Frame(inner, bg=self.palette.separator, height=1).pack(fill="x")
+            self.footer_canvas = tk.Canvas(inner, width=width - 2,
+                                           height=len(self._extra) * self.ROW,
+                                           bg=self.palette.surface, highlightthickness=0, bd=0)
+            self.footer_canvas.pack(fill="x")
+            self.footer_canvas.bind("<Motion>", self._footer_motion)
+            self.footer_canvas.bind("<Leave>", lambda _e: self._set_hover_extra(None))
+
+        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+        self._redraw()
+        self._redraw_footer()
+
+        # Key events follow keyboard focus, which a frameless panel may never
+        # receive - catch Escape application-wide while the panel is open.
+        self.bind_all("<Escape>", lambda _e: self.close())
+        self.bind("<ButtonPress-1>", self._pressed)
+        self.transient(master.winfo_toplevel())
+        self.lift()
+        self.update_idletasks()
+        try:
+            self.grab_set()
+            # focus_set is a request the window manager may ignore for a
+            # frameless panel; the user just clicked us open, so take focus.
+            self.focus_force()
+        except tk.TclError:  # pragma: no cover - grab can fail during teardown
+            pass
+
+    # ------------------------------------------------------------- geometry
+    @property
+    def row_count(self) -> int:
+        return len(self._labels)
+
+    def _index_at(self, y: float) -> Optional[int]:
+        index = int(self.canvas.canvasy(y) // self.ROW)
+        return index if 0 <= index < len(self._labels) else None
+
+    # --------------------------------------------------------------- events
+    def _pressed(self, event) -> None:
+        """With the grab held, every click lands here - route or dismiss."""
+        target = self.winfo_containing(event.x_root, event.y_root)
+        if target is self.canvas:
+            index = self._index_at(event.y_root - self.canvas.winfo_rooty())
+            if index is not None:
+                self._pick_index(index)
+            return
+        if target is self.footer_canvas and self.footer_canvas is not None:
+            slot = int((event.y_root - self.footer_canvas.winfo_rooty()) // self.ROW)
+            if 0 <= slot < len(self._extra):
+                _label, command = self._extra[slot]
+                self.close()
+                command()
+            return
+        widget = target
+        while widget is not None:
+            if widget is self:
+                return
+            widget = getattr(widget, "master", None)
+        self.close()   # clicked outside the panel
+
+    def _pick_index(self, index: int) -> None:
+        label = self._labels[index]
+        self.close()
+        self._on_pick(label)
+
+    def _motion(self, event) -> None:
+        self._set_hover(self._index_at(event.y))
+
+    def _set_hover(self, index: Optional[int]) -> None:
+        if index != self._hover_index:
+            self._hover_index = index
+            self.canvas.configure(cursor="hand2" if index is not None else "")
+            self._redraw()
+
+    def _footer_motion(self, event) -> None:
+        slot = int(event.y // self.ROW)
+        self._set_hover_extra(slot if 0 <= slot < len(self._extra) else None)
+
+    def _set_hover_extra(self, slot: Optional[int]) -> None:
+        if slot != self._hover_extra:
+            self._hover_extra = slot
+            if self.footer_canvas is not None:
+                self.footer_canvas.configure(cursor="hand2" if slot is not None else "")
+            self._redraw_footer()
+
+    def _scroll_by(self, units: int) -> None:
+        if len(self._labels) > self.MAX_VISIBLE:
+            self.canvas.yview_scroll(units, "units")
+            self._redraw()
+
+    # ------------------------------------------------------------- painting
+    def _redraw(self) -> None:
+        canvas = self.canvas
+        canvas.delete("all")
+        width = canvas.winfo_width() or int(canvas["width"])
+        if not self._labels:
+            canvas.create_text(width / 2, self.ROW / 2, text="No saved tasks yet",
+                               font=theme.font("body"), fill=self.palette.text_tertiary)
+            return
+        first = max(0, int(canvas.canvasy(0) // self.ROW) - 1)
+        last = min(len(self._labels), first + self.MAX_VISIBLE + 2)
+        for index in range(first, last):
+            top = index * self.ROW
+            if index == self._hover_index:
+                rounded_rect(canvas, 4, top + 2, width - 4, top + self.ROW - 2,
+                             theme.RADIUS_ROW - 2, fill=self.palette.surface_hover, outline="")
+            canvas.create_text(
+                14, top + self.ROW / 2, anchor="w",
+                text=ellipsize(self._labels[index], theme.font("body"), width - 34),
+                font=theme.font("body"), fill=self.palette.text,
+            )
+        self._draw_scroll_indicator(width)
+
+    def _draw_scroll_indicator(self, width: int) -> None:
+        if self._scroll_handle is not None:
+            self._scroll_handle = None
+        if len(self._labels) <= self.MAX_VISIBLE:
+            return
+        height = self.canvas.winfo_height() or int(self.canvas["height"])
+        first, last = self.canvas.yview()
+        top = self.canvas.canvasy(0) + first * height
+        handle = max(24, (last - first) * height)
+        x = width - 5
+        self._scroll_handle = rounded_rect(self.canvas, x - 3, top + 4, x, top + handle - 4, 2,
+                                           fill=self.palette.border, outline="")
+
+    def _redraw_footer(self) -> None:
+        if self.footer_canvas is None:
+            return
+        canvas = self.footer_canvas
+        canvas.delete("all")
+        width = canvas.winfo_width() or int(canvas["width"])
+        for slot, (label, _command) in enumerate(self._extra):
+            top = slot * self.ROW
+            if slot == self._hover_extra:
+                rounded_rect(canvas, 4, top + 2, width - 4, top + self.ROW - 2,
+                             theme.RADIUS_ROW - 2, fill=self.palette.surface_hover, outline="")
+            canvas.create_text(14, top + self.ROW / 2, anchor="w", text=label,
+                               font=theme.font("body"), fill=self.palette.accent)
+
+    # ----------------------------------------------------------------- exit
+    def close(self) -> None:
+        try:
+            self.unbind_all("<Escape>")
+            self.grab_release()
+        except tk.TclError:  # pragma: no cover
+            pass
+        regrab = self._regrab
+        self.destroy()
+        if regrab is not None:
+            try:
+                regrab.grab_set()   # give a modal sheet its grab back
+            except tk.TclError:  # pragma: no cover
+                pass

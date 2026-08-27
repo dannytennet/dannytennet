@@ -98,9 +98,8 @@ Calendar too.
 
 **The BOQ task list.** A fresh install is pre-loaded with the 92 claim items from the
 Bill of Quantities, each named `Claim Item: Description` (for example
-`G15.01: Overnight accommodation`), so timing work is pick-and-start. The picker groups
-them by claim phase (Agreements, Payments, Registrations, Disbursements, …), and each
-item's phase rides along as its Outlook category on exported events. If you already have a
+`G15.01: Overnight accommodation`), so timing work is pick-and-start. The picker shows them all in one scrollable list, and
+each item's claim phase rides along as its Outlook category on exported events. If you already have a
 data file, **Tasks → Add BOQ items** merges any missing claim items without disturbing
 your own tasks or duplicating anything. When the BOQ changes, regenerate the list with
 `python packaging/import_boq.py path/to/BOQ.xlsx`.

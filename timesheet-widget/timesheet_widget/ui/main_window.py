@@ -18,7 +18,7 @@ from .dialogs import ManualEntryDialog, SettingsDialog, TasksDialog
 from .compact_bar import BAR_HEIGHT, BAR_WIDTH, CompactBar
 from .entry_list import EntryList
 from .export_dialog import ExportDialog, SignInNotice
-from .widgets import Card, IconButton, PillButton, TextField, VectorIcon, popup_task_menu
+from .widgets import Card, IconButton, PillButton, TaskDropdown, TextField, VectorIcon
 
 MIN_ENTRY_SECONDS = 30
 
@@ -165,12 +165,14 @@ class TimesheetWidget(tk.Tk):
         pass  # the picker reads the store live when it opens
 
     def _show_task_menu(self) -> None:
-        """The chevron lists saved tasks; the field itself accepts new ones."""
-        widget = self.task_menu_button
-        popup_task_menu(
+        """The chevron opens the picker; the field itself accepts new tasks."""
+        field = self.task_field
+        width = field.winfo_width() + self.task_menu_button.winfo_width() + 6
+        TaskDropdown(
             self, self.store.active_tasks(), self._pick_task,
             extra=[("Manage tasks…", self.manage_tasks)],
-            x=widget.winfo_rootx() - 180, y=widget.winfo_rooty() + widget.winfo_height(),
+            x=field.winfo_rootx(), y=field.winfo_rooty() + field.winfo_height() + 4,
+            width=width,
         )
 
     def _pick_task(self, label: str) -> None:

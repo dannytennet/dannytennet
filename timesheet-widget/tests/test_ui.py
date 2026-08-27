@@ -288,22 +288,40 @@ class WidgetTests(unittest.TestCase):
         reopened.update()
         self.assertTrue(reopened.compact_mode)
 
-    def test_task_picker_groups_the_boq_claim_items_by_phase(self):
-        from timesheet_widget.ui.widgets import popup_task_menu
+    def test_task_picker_lists_every_claim_item_in_one_flat_list(self):
+        from timesheet_widget.ui.widgets import TaskDropdown
+
+        tasks = self.store.active_tasks()
+        picked = []
+        dropdown = TaskDropdown(self.widget, tasks, picked.append, x=60, y=60, width=320)
+        self.pump(3)
+        try:
+            self.assertEqual(dropdown.row_count, 92)
+            # The panel shows a fixed window of rows; the rest scroll.
+            self.assertEqual(int(dropdown.canvas["height"]),
+                             TaskDropdown.MAX_VISIBLE * TaskDropdown.ROW)
+            top_before = dropdown.canvas.canvasy(0)
+            dropdown._scroll_by(3)
+            self.assertGreater(dropdown.canvas.canvasy(0), top_before)
+
+            dropdown._pick_index(5)
+            self.assertEqual(picked, [tasks[5].label])
+            self.assertFalse(dropdown.winfo_exists())   # picking closes the panel
+        finally:
+            if dropdown.winfo_exists():
+                dropdown.close()
+
+    def test_task_picker_escape_closes_without_picking(self):
+        from timesheet_widget.ui.widgets import TaskDropdown
 
         picked = []
-        menu = popup_task_menu(self.widget, self.store.active_tasks(), picked.append,
-                               x=10, y=10)
-        try:
-            end = menu.index("end")
-            cascades = [menu.entrycget(i, "label") for i in range(end + 1)
-                        if menu.type(i) == "cascade"]
-            self.assertIn("Disbursements", cascades)
-            self.assertIn("2 - Payments", cascades)
-            self.assertGreaterEqual(len(cascades), 8)
-        finally:
-            menu.unpost()
-            menu.destroy()
+        dropdown = TaskDropdown(self.widget, self.store.active_tasks(), picked.append,
+                                x=60, y=60, width=320)
+        self.pump(3)
+        dropdown.event_generate("<Escape>")
+        self.pump(3)
+        self.assertFalse(dropdown.winfo_exists())
+        self.assertEqual(picked, [])
 
     def test_tasks_sheet_can_restore_the_boq_list(self):
         from timesheet_widget.ui.dialogs import TasksDialog
