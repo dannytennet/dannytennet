@@ -1,0 +1,4 @@
+# The widget runs on the Python standard library alone.
+# Install this only if you want appointments written straight into
+# Outlook desktop on Windows (the "Outlook desktop" export backend).
+pywin32>=306; sys_platform == "win32"
